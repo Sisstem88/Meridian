@@ -1,0 +1,145 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+
+  --plx-bg: #0b0f19;
+  --plx-surface: #111827;
+  --plx-card: rgba(17, 24, 39, 0.72);
+  --plx-card-header: rgba(31, 41, 55, 0.75);
+  --plx-border: rgba(55, 65, 81, 0.65);
+  --plx-border-hover: rgba(75, 85, 99, 0.9);
+  --plx-border-focus: #38bdf8;
+  --plx-text: #f8fafc;
+  --plx-text-muted: #94a3b8;
+  --plx-accent: #38bdf8;
+  --plx-accent-glow: rgba(56, 189, 248, 0.35);
+  --prism-primary: #38bdf8;
+  --prism-secondary: #818cf8;
+  --prism-tertiary: #c084fc;
+  --prism-quaternary: #f472b6;
+  --prism-success: #34d399;
+  --prism-warning: #fbbf24;
+  --prism-danger: #f43f5e;
+  --plx-grid-dot: rgba(148, 163, 184, 0.14);
+  --plx-guide-line: #38bdf8;
+  --m-spine-line: rgba(148, 163, 184, 0.68);
+  --m-shape-bg: #111827;
+  --m-shape-outline: #374151;
+  --m-line-color: #64748b;
+  --m-line-pulse: #38bdf8;
+  --m-pulse-duration: 1.3s;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100vh;
+    width: 100vw;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--plx-bg);
+    color: var(--plx-text);
+    font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+}
+
+.font-display {
+  font-family: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+.tabular-nums-mono {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.meridian-dot-grid {
+  background-color: var(--plx-bg);
+  background-image: radial-gradient(var(--plx-grid-dot) 1.25px, transparent 1.25px);
+  background-size: 24px 24px;
+}
+
+.plx-glass {
+  background-color: var(--plx-card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--plx-border);
+}
+
+.plx-glass:hover {
+  border-color: var(--plx-border-hover);
+}
+
+.plx-header-strip {
+  background-color: var(--plx-card-header);
+  border-bottom: 1px solid var(--plx-border);
+}
+
+.plx-glow-primary {
+  box-shadow: 0 0 18px -3px var(--plx-accent-glow);
+}
+
+.plx-topbar {
+  background-color: var(--plx-surface);
+  border-bottom: 1px solid var(--plx-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Global Form Controls */
+textarea,
+input[type='text'],
+input[type='search'],
+input[type='number'],
+select {
+  background-color: var(--plx-bg);
+  color: var(--plx-text);
+  border-color: var(--plx-border);
+}
+
+textarea:focus,
+input[type='text']:focus,
+input[type='search']:focus,
+input[type='number']:focus,
+select:focus {
+  border-color: var(--plx-border-focus);
+  outline: none;
+}
+
+/* Animated flow pulse along SVG edges */
+@keyframes meridianPulseFlow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.meridian-edge-pulse {
+  stroke-dasharray: 4 20;
+  animation: meridianPulseFlow var(--m-pulse-duration, 1.3s) linear infinite;
+}
+
+/* Custom Scrollbars matching Parallax */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--plx-border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--plx-border-hover);
+}

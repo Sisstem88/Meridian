@@ -1,0 +1,450 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SAMPLE_MAPS } from '../data/sampleMaps';
+import { MeridianViewState, ProcessMap } from '../types/process';
+import {
+  STORAGE_KEYS,
+  isIndexedDbAvailable,
+  loadActiveMapIdSync,
+  loadCustomThemesSync,
+  loadMapsSync,
+  loadViewStateSync,
+  persistCustomThemes,
+  persistLocalStorageValue,
+  persistMaps,
+  readCustomThemesFromIdb,
+  readMapsFromIdb,
+} from './persistence';
+import { ThemePreset } from './themes';
+
+export const UNDO_STACK_LIMIT = 50;
+export const INSPECTOR_COALESCE_WINDOW_MS = 800;
+
+export interface MapHistoryStacks {
+  undo: ProcessMap[];
+  redo: ProcessMap[];
+}
+
+export interface MutateMapOptions {
+  recordHistory?: boolean;
+  coalesceKey?: string;
+}
+
+interface UseMeridianStoreOptions {
+  onError?: (message: string) => void;
+  onNotice?: (message: string) => void;
+}
+
+/**
+ * Central state and persistence hook for Meridian workflows, view preferences,
+ * custom themes, IndexedDB hydration, and per-map undo/redo history.
+ */
+export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions = {}) {
+  const [maps, setMaps] = useState<ProcessMap[]>(() => loadMapsSync());
+  const [activeMapId, setActiveMapId] = useState<string>(() => loadActiveMapIdSync(maps));
+  const [viewState, setViewState] = useState<MeridianViewState>(() => loadViewStateSync());
+  const [customThemes, setCustomThemes] = useState<ThemePreset[]>(() => loadCustomThemesSync());
+  const [historyByMapId, setHistoryByMapId] = useState<Record<string, MapHistoryStacks>>({});
+
+  const mapsRef = useRef(maps);
+  mapsRef.current = maps;
+
+  const historyRef = useRef(historyByMapId);
+  historyRef.current = historyByMapId;
+
+  const hasLocalMapMutationRef = useRef(false);
+  const coalesceRef = useRef<{ mapId: string; key: string; expiresAt: number } | null>(null);
+  const lastSyncTimestampRef = useRef<string>('');
+  const syncBridgeActiveRef = useRef(false);
+  const skipNextSyncPushRef = useRef(false);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
+
+  const activeMap = useMemo(
+    () => maps.find((m) => m.id === activeMapId) ?? maps[0],
+    [maps, activeMapId]
+  );
+
+  const activeHistory = historyByMapId[activeMap.id] ?? { undo: [], redo: [] };
+  const canUndo = activeHistory.undo.length > 0;
+  const canRedo = activeHistory.redo.length > 0;
+
+  // Hydrate maps & custom themes from IndexedDB on initial mount, or migrate localStorage -> IDB.
+  useEffect(() => {
+    if (!isIndexedDbAvailable()) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const [idbMaps, idbThemes] = await Promise.all([
+          readMapsFromIdb(),
+          readCustomThemesFromIdb(),
+        ]);
+        if (cancelled) return;
+
+        if (idbMaps && idbMaps.length > 0 && !hasLocalMapMutationRef.current) {
+          setMaps(idbMaps);
+          setActiveMapId((prev) => (idbMaps.some((m) => m.id === prev) ? prev : idbMaps[0].id));
+        } else if (!idbMaps) {
+          await persistMaps(mapsRef.current);
+        }
+
+        if (idbThemes && idbThemes.length > 0) {
+          setCustomThemes((prev) => (prev.length === 0 ? idbThemes : prev));
+        }
+      } catch {
+        // Booted safely from synchronous localStorage; persistence effect will surface write failures
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    persistMaps(maps).catch(() => {
+      onErrorRef.current?.(
+        'Could not save workflow changes — browser storage quota may be full. Export a JSON backup.'
+      );
+    });
+  }, [maps]);
+
+  // Live two-way sync with the built-in offline Meridian MCP server workspace file via Vite middleware
+  useEffect(() => {
+    const isTestEnv =
+      typeof import.meta !== 'undefined' &&
+      (import.meta as unknown as { env?: { MODE?: string } }).env?.MODE === 'test';
+    if (isTestEnv || typeof fetch !== 'function') return;
+
+    let cancelled = false;
+    const endpoint = '/api/meridian-workspace';
+
+    const pullRemoteIfNewer = async () => {
+      try {
+        const res = await fetch(endpoint);
+        if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) return;
+        syncBridgeActiveRef.current = true;
+        const data = (await res.json()) as {
+          exists?: boolean;
+          updatedAt?: string;
+          activeMapId?: string;
+          maps?: ProcessMap[];
+        };
+        if (cancelled) return;
+
+        if (!data.exists) {
+          const ts = new Date().toISOString();
+          lastSyncTimestampRef.current = ts;
+          await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              updatedAt: ts,
+              activeMapId: activeMap.id,
+              maps: mapsRef.current,
+            }),
+          });
+          return;
+        }
+
+        const remoteMs = data.updatedAt ? Date.parse(data.updatedAt) || 0 : 0;
+        const lastSyncMs = lastSyncTimestampRef.current
+          ? Date.parse(lastSyncTimestampRef.current) || 0
+          : 0;
+        const localMaxMs = mapsRef.current.reduce(
+          (max, m) => Math.max(max, Date.parse(m.updatedAt) || 0),
+          0
+        );
+
+        if (
+          remoteMs > 0 &&
+          data.maps &&
+          Array.isArray(data.maps) &&
+          data.maps.length > 0 &&
+          remoteMs > Math.max(lastSyncMs, localMaxMs)
+        ) {
+          lastSyncTimestampRef.current = data.updatedAt!;
+          skipNextSyncPushRef.current = true;
+          mapsRef.current = data.maps;
+          setMaps(data.maps);
+          if (data.activeMapId && data.maps.some((m) => m.id === data.activeMapId)) {
+            setActiveMapId(data.activeMapId);
+          }
+          onNoticeRef.current?.('Synced workflow update from Meridian MCP');
+        } else if (lastSyncMs === 0 && localMaxMs >= remoteMs) {
+          const ts = new Date().toISOString();
+          lastSyncTimestampRef.current = ts;
+          await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              updatedAt: ts,
+              activeMapId: activeMap.id,
+              maps: mapsRef.current,
+            }),
+          });
+        }
+      } catch {
+        // Sync bridge unavailable in static builds; local IndexedDB continues standalone
+      }
+    };
+
+    pullRemoteIfNewer();
+    const timer = window.setInterval(pullRemoteIfNewer, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!syncBridgeActiveRef.current || typeof fetch !== 'function') return;
+    if (skipNextSyncPushRef.current) {
+      skipNextSyncPushRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const ts = new Date().toISOString();
+      lastSyncTimestampRef.current = ts;
+      fetch('/api/meridian-workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updatedAt: ts,
+          activeMapId: activeMap.id,
+          maps: mapsRef.current,
+        }),
+      }).catch(() => {});
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [maps, activeMap.id]);
+
+  useEffect(() => {
+    persistCustomThemes(customThemes).catch(() => {
+      onErrorRef.current?.('Could not save custom theme — browser storage quota exceeded.');
+    });
+  }, [customThemes]);
+
+  useEffect(() => {
+    try {
+      persistLocalStorageValue(STORAGE_KEYS.activeMapId, activeMap.id);
+    } catch {
+      onErrorRef.current?.('Could not save active workflow selection to browser storage.');
+    }
+  }, [activeMap.id]);
+
+  useEffect(() => {
+    try {
+      persistLocalStorageValue(STORAGE_KEYS.viewState, JSON.stringify(viewState));
+    } catch {
+      onErrorRef.current?.('Could not save view preferences to browser storage.');
+    }
+  }, [viewState]);
+
+  const flushHistoryCoalescing = useCallback(() => {
+    coalesceRef.current = null;
+  }, []);
+
+  const pushSnapshot = useCallback(
+    (mapId: string, snapshot: ProcessMap, coalesceKey?: string) => {
+      const now = Date.now();
+      const activeWindow = coalesceRef.current;
+
+      if (
+        coalesceKey &&
+        activeWindow &&
+        activeWindow.mapId === mapId &&
+        activeWindow.key === coalesceKey &&
+        now < activeWindow.expiresAt
+      ) {
+        coalesceRef.current = {
+          mapId,
+          key: coalesceKey,
+          expiresAt: now + INSPECTOR_COALESCE_WINDOW_MS,
+        };
+        return;
+      }
+
+      if (coalesceKey) {
+        coalesceRef.current = {
+          mapId,
+          key: coalesceKey,
+          expiresAt: now + INSPECTOR_COALESCE_WINDOW_MS,
+        };
+      } else {
+        coalesceRef.current = null;
+      }
+
+      const nextHistory: Record<string, MapHistoryStacks> = {
+        ...historyRef.current,
+        [mapId]: {
+          undo: [
+            ...(historyRef.current[mapId]?.undo ?? []).slice(-(UNDO_STACK_LIMIT - 1)),
+            snapshot,
+          ],
+          redo: [],
+        },
+      };
+      historyRef.current = nextHistory;
+      setHistoryByMapId(nextHistory);
+    },
+    []
+  );
+
+  const mutateActiveMap = useCallback(
+    (
+      updater: (current: ProcessMap) => ProcessMap,
+      options: boolean | MutateMapOptions = true
+    ) => {
+      hasLocalMapMutationRef.current = true;
+      const resolved: MutateMapOptions =
+        typeof options === 'boolean' ? { recordHistory: options } : options;
+      const recordHistory = resolved.recordHistory ?? true;
+
+      const currentActive =
+        mapsRef.current.find((m) => m.id === activeMap.id) ?? mapsRef.current[0];
+
+      if (recordHistory && currentActive) {
+        pushSnapshot(currentActive.id, currentActive, resolved.coalesceKey);
+      } else if (!recordHistory && resolved.coalesceKey === undefined) {
+        coalesceRef.current = null;
+      }
+
+      const nextMaps = mapsRef.current.map((m) =>
+        m.id === activeMap.id
+          ? {
+              ...updater(m),
+              updatedAt: new Date().toISOString(),
+            }
+          : m
+      );
+      mapsRef.current = nextMaps;
+      setMaps(nextMaps);
+    },
+    [activeMap.id, pushSnapshot]
+  );
+
+  const undo = useCallback(() => {
+    coalesceRef.current = null;
+    const entry = historyRef.current[activeMap.id];
+    if (!entry || entry.undo.length === 0) return false;
+    const previous = entry.undo[entry.undo.length - 1];
+    const currentSnapshot =
+      mapsRef.current.find((m) => m.id === activeMap.id) ?? activeMap;
+
+    hasLocalMapMutationRef.current = true;
+    const nextHistory: Record<string, MapHistoryStacks> = {
+      ...historyRef.current,
+      [activeMap.id]: {
+        undo: entry.undo.slice(0, -1),
+        redo: [...entry.redo.slice(-(UNDO_STACK_LIMIT - 1)), currentSnapshot],
+      },
+    };
+    historyRef.current = nextHistory;
+    setHistoryByMapId(nextHistory);
+
+    const nextMaps = mapsRef.current.map((m) => (m.id === previous.id ? previous : m));
+    mapsRef.current = nextMaps;
+    setMaps(nextMaps);
+    onNoticeRef.current?.('Undid last change');
+    return true;
+  }, [activeMap]);
+
+  const redo = useCallback(() => {
+    coalesceRef.current = null;
+    const entry = historyRef.current[activeMap.id];
+    if (!entry || entry.redo.length === 0) return false;
+    const next = entry.redo[entry.redo.length - 1];
+    const currentSnapshot =
+      mapsRef.current.find((m) => m.id === activeMap.id) ?? activeMap;
+
+    hasLocalMapMutationRef.current = true;
+    const nextHistory: Record<string, MapHistoryStacks> = {
+      ...historyRef.current,
+      [activeMap.id]: {
+        undo: [...entry.undo.slice(-(UNDO_STACK_LIMIT - 1)), currentSnapshot],
+        redo: entry.redo.slice(0, -1),
+      },
+    };
+    historyRef.current = nextHistory;
+    setHistoryByMapId(nextHistory);
+
+    const nextMaps = mapsRef.current.map((m) => (m.id === next.id ? next : m));
+    mapsRef.current = nextMaps;
+    setMaps(nextMaps);
+    onNoticeRef.current?.('Redid change');
+    return true;
+  }, [activeMap]);
+
+  const selectMap = useCallback((mapId: string) => {
+    coalesceRef.current = null;
+    setActiveMapId(mapId);
+  }, []);
+
+  const addMaps = useCallback((newMaps: ProcessMap[], activateId?: string) => {
+    coalesceRef.current = null;
+    hasLocalMapMutationRef.current = true;
+    setMaps((prev) => [...newMaps, ...prev]);
+    if (activateId) {
+      setActiveMapId(activateId);
+    }
+  }, []);
+
+  const deleteMap = useCallback(
+    (mapId: string) => {
+      if (mapsRef.current.length <= 1) return false;
+      coalesceRef.current = null;
+      hasLocalMapMutationRef.current = true;
+      const remaining = mapsRef.current
+        .filter((m) => m.id !== mapId)
+        .map((m) => (m.baselineMapId === mapId ? { ...m, baselineMapId: undefined } : m));
+      mapsRef.current = remaining;
+      setMaps(remaining);
+      setHistoryByMapId((prev) => {
+        if (!(mapId in prev)) return prev;
+        const next = { ...prev };
+        delete next[mapId];
+        return next;
+      });
+      if (activeMapId === mapId) {
+        setActiveMapId(remaining[0].id);
+      }
+      return true;
+    },
+    [activeMapId]
+  );
+
+  const resetToSampleMaps = useCallback(() => {
+    coalesceRef.current = null;
+    hasLocalMapMutationRef.current = true;
+    setMaps(SAMPLE_MAPS);
+    setActiveMapId(SAMPLE_MAPS[0].id);
+    setHistoryByMapId({});
+  }, []);
+
+  return {
+    maps,
+    activeMap,
+    activeMapId: activeMap.id,
+    viewState,
+    setViewState,
+    customThemes,
+    setCustomThemes,
+    canUndo,
+    canRedo,
+    mutateActiveMap,
+    pushSnapshot,
+    flushHistoryCoalescing,
+    undo,
+    redo,
+    selectMap,
+    addMaps,
+    deleteMap,
+    resetToSampleMaps,
+  };
+}
