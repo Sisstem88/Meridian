@@ -1,5 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, ArrowUpRight, Clock, GitCompareArrows, Search, Send } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  GitCompareArrows,
+  Layers,
+  Search,
+  Send,
+} from 'lucide-react';
 import { ProcessMap, ProcessNode } from '../types/process';
 import {
   analyseProcessMap,
@@ -10,8 +21,10 @@ import { compareProcessMaps } from '../utils/diff';
 
 interface FlowAuditViewProps {
   map: ProcessMap;
+  allMaps?: ProcessMap[];
   baselineMap?: ProcessMap | null;
   onInspectNode: (nodeId: string) => void;
+  onOpenSubProcessMap?: (childMapId: string) => void;
   onToggleFriction: (nodeId: string) => void;
   onUpdateMonthlyVolume: (volume: number) => void;
   onOpenCompare?: () => void;
@@ -21,8 +34,10 @@ interface FlowAuditViewProps {
 
 export const FlowAuditView: React.FC<FlowAuditViewProps> = ({
   map,
+  allMaps = [],
   baselineMap = null,
   onInspectNode,
+  onOpenSubProcessMap,
   onToggleFriction,
   onUpdateMonthlyVolume,
   onOpenCompare,
@@ -31,12 +46,25 @@ export const FlowAuditView: React.FC<FlowAuditViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [onlyFriction, setOnlyFriction] = useState(false);
+  const [expandedSubNodeIds, setExpandedSubNodeIds] = useState<Set<string>>(() => new Set());
 
-  const analytics = useMemo(() => analyseProcessMap(map), [map]);
+  const analytics = useMemo(() => analyseProcessMap(map, allMaps), [map, allMaps]);
   const scenarioDiff = useMemo(
-    () => (baselineMap && baselineMap.id !== map.id ? compareProcessMaps(baselineMap, map) : null),
-    [baselineMap, map]
+    () =>
+      baselineMap && baselineMap.id !== map.id
+        ? compareProcessMaps(baselineMap, map, allMaps)
+        : null,
+    [baselineMap, map, allMaps]
   );
+
+  const toggleSubExpand = (nodeId: string) => {
+    setExpandedSubNodeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  };
 
   const orderedNodes = useMemo(() => {
     const sorted = [...map.nodes].sort((a, b) =>
@@ -183,6 +211,9 @@ export const FlowAuditView: React.FC<FlowAuditViewProps> = ({
               style={{ color: 'var(--prism-secondary)' }}
             >
               +{analytics.systemHops} system hops · score {analytics.handoffTaxScore}
+              {analytics.subProcessBoundaryCrossings > 0
+                ? ` · incl. ${analytics.subProcessBoundaryCrossings} nested`
+                : ''}
             </div>
           </div>
 
@@ -341,93 +372,226 @@ export const FlowAuditView: React.FC<FlowAuditViewProps> = ({
                 {orderedNodes.map((node) => {
                   const badge = laneBadge(node);
                   const metrics = analytics.perNode.get(node.id);
+                  const sub = metrics?.subProcess;
+                  const canExpand = Boolean(sub?.childAnalytics && sub.childAnalytics.orderedNodes.length > 0);
+                  const isExpanded = canExpand && expandedSubNodeIds.has(node.id);
+                  const effectiveFriction = node.hasFriction || (sub?.frictionCount ?? 0) > 0;
+
                   return (
-                    <tr
-                      key={node.id}
-                      className="hover:bg-[var(--plx-card-header)]/50 transition-colors"
-                    >
-                      <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text-muted)]">
-                        {node.stepCode}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className="tabular-nums-mono text-[10px] px-2 py-0.5 rounded-md border"
-                          style={{
-                            borderColor: badge.color,
-                            color: badge.color,
-                          }}
-                        >
-                          {badge.label}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 max-w-[260px]">
-                        <div className="font-display font-semibold text-[var(--plx-text)]">
-                          {node.title}
-                        </div>
-                        {node.systems.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {node.systems.map((sys, idx) => (
-                              <span
-                                key={idx}
-                                className="tabular-nums-mono text-[9.5px] px-1.5 py-0.5 rounded border border-[var(--plx-border)] text-[var(--plx-text-muted)]"
+                    <React.Fragment key={node.id}>
+                      <tr
+                        className="hover:bg-[var(--plx-card-header)]/50 transition-colors"
+                      >
+                        <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text-muted)]">
+                          <div className="flex items-center gap-1">
+                            {canExpand && (
+                              <button
+                                type="button"
+                                onClick={() => toggleSubExpand(node.id)}
+                                title={isExpanded ? 'Collapse child stages' : 'Expand nested sub-process stages'}
+                                className="p-0.5 rounded hover:bg-[var(--plx-card)] text-[var(--prism-primary)]"
                               >
-                                {sys}
-                              </span>
-                            ))}
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                            <span>{node.stepCode}</span>
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-[var(--plx-text-muted)]">
-                        {node.owner || '—'}
-                      </td>
-                      <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text)]">
-                        {metrics ? formatMinutes(metrics.touchMinutes) : '—'}
-                      </td>
-                      <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text-muted)]">
-                        {metrics ? formatMinutes(metrics.waitMinutes) : '—'}
-                      </td>
-                      <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text)]">
-                        {metrics ? formatCurrencyGbp(metrics.annualCostGbp) : '—'}
-                        {node.hasFriction && metrics && metrics.annualFrictionCostGbp > 0 && (
-                          <div
-                            className="text-[10px]"
-                            style={{ color: 'var(--prism-danger)' }}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className="tabular-nums-mono text-[10px] px-2 py-0.5 rounded-md border"
+                            style={{
+                              borderColor: badge.color,
+                              color: badge.color,
+                            }}
                           >
-                            +{formatCurrencyGbp(metrics.annualFrictionCostGbp)} drag
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 max-w-[280px]">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {node.shape === 'subprocess' && (
+                              <span
+                                className="inline-flex items-center gap-1 tabular-nums-mono text-[9px] px-1.5 py-0.5 rounded border"
+                                style={{
+                                  borderColor: 'var(--prism-primary)',
+                                  color: 'var(--prism-primary)',
+                                }}
+                              >
+                                <Layers className="w-2.5 h-2.5" />
+                                <span>SUB</span>
+                              </span>
+                            )}
+                            <span className="font-display font-semibold text-[var(--plx-text)]">
+                              {node.title}
+                            </span>
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() => onToggleFriction(node.id)}
-                          className="tabular-nums-mono text-[10px] px-2 py-1 rounded-md border transition-colors"
-                          style={{
-                            borderColor: node.hasFriction
-                              ? 'var(--prism-danger)'
-                              : 'var(--plx-border)',
-                            color: node.hasFriction
-                              ? 'var(--prism-danger)'
-                              : 'var(--plx-text-muted)',
-                            backgroundColor: node.hasFriction
-                              ? 'rgba(244, 63, 94, 0.12)'
-                              : 'transparent',
-                          }}
-                        >
-                          {node.hasFriction ? node.frictionSeverity.toUpperCase() : 'CLEAR'}
-                        </button>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onInspectNode(node.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--plx-border)] hover:border-[var(--prism-primary)] text-[11px] text-[var(--plx-text)] transition-colors"
-                        >
-                          <span>Locate</span>
-                          <ArrowUpRight className="w-3 h-3" />
-                        </button>
-                      </td>
-                    </tr>
+                          {sub && !sub.isMissing && !sub.isCycle && (
+                            <div className="mt-1 flex items-center gap-2 tabular-nums-mono text-[9.5px] text-[var(--plx-text-muted)]">
+                              <span>{sub.childMapCode} · {sub.stepCount} steps</span>
+                              <span>·</span>
+                              <span>
+                                {[sub.hasExternal ? 'EXT' : null, sub.hasSpine ? 'SPN' : null, sub.hasInternal ? 'INT' : null]
+                                  .filter(Boolean)
+                                  .join('·') || '—'}
+                              </span>
+                              <span>·</span>
+                              <span>{sub.boundaryCrossings} crossings</span>
+                            </div>
+                          )}
+                          {node.systems.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {node.systems.map((sys, idx) => (
+                                <span
+                                  key={idx}
+                                  className="tabular-nums-mono text-[9.5px] px-1.5 py-0.5 rounded border border-[var(--plx-border)] text-[var(--plx-text-muted)]"
+                                >
+                                  {sys}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-[var(--plx-text-muted)]">
+                          {node.owner || '—'}
+                        </td>
+                        <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text)]">
+                          {metrics ? formatMinutes(metrics.touchMinutes) : '—'}
+                        </td>
+                        <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text-muted)]">
+                          {metrics ? formatMinutes(metrics.waitMinutes) : '—'}
+                        </td>
+                        <td className="py-3 px-4 tabular-nums-mono text-[var(--plx-text)]">
+                          {metrics ? formatCurrencyGbp(metrics.annualCostGbp) : '—'}
+                          {effectiveFriction && metrics && metrics.annualFrictionCostGbp > 0 && (
+                            <div
+                              className="text-[10px]"
+                              style={{ color: 'var(--prism-danger)' }}
+                            >
+                              +{formatCurrencyGbp(metrics.annualFrictionCostGbp)} drag
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <button
+                            type="button"
+                            onClick={() => onToggleFriction(node.id)}
+                            className="tabular-nums-mono text-[10px] px-2 py-1 rounded-md border transition-colors"
+                            style={{
+                              borderColor: effectiveFriction
+                                ? 'var(--prism-danger)'
+                                : 'var(--plx-border)',
+                              color: effectiveFriction
+                                ? 'var(--prism-danger)'
+                                : 'var(--plx-text-muted)',
+                              backgroundColor: effectiveFriction
+                                ? 'rgba(244, 63, 94, 0.12)'
+                                : 'transparent',
+                            }}
+                          >
+                            {node.hasFriction
+                              ? node.frictionSeverity.toUpperCase()
+                              : sub?.frictionCount
+                                ? `${sub.frictionCount} NESTED`
+                                : 'CLEAR'}
+                          </button>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {sub && !sub.isMissing && !sub.isCycle && onOpenSubProcessMap && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenSubProcessMap(sub.childMapId)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--plx-border)] hover:border-[var(--prism-primary)] text-[11px] text-[var(--prism-primary)] transition-colors"
+                              >
+                                <span>Drill</span>
+                                <ArrowUpRight className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onInspectNode(node.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--plx-border)] hover:border-[var(--prism-primary)] text-[11px] text-[var(--plx-text)] transition-colors"
+                            >
+                              <span>Locate</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {isExpanded &&
+                        sub?.childAnalytics?.orderedNodes.map((childNode) => {
+                          const childBadge = laneBadge(childNode);
+                          const childMetrics = sub.childAnalytics?.perNode.get(childNode.id);
+                          const scaleFactor =
+                            (sub.childAnalytics?.monthlyVolume ?? 24) > 0
+                              ? (analytics.monthlyVolume * (metrics?.executionWeight ?? 1)) /
+                                (sub.childAnalytics?.monthlyVolume ?? 24)
+                              : 1;
+                          return (
+                            <tr
+                              key={`${node.id}:${childNode.id}`}
+                              data-testid="audit-sub-row"
+                              className="bg-[var(--plx-bg)]/55 text-[11px]"
+                            >
+                              <td className="py-2 px-4 pl-8 tabular-nums-mono text-[var(--plx-text-muted)]">
+                                ↳ {childNode.stepCode}
+                              </td>
+                              <td className="py-2 px-4">
+                                <span
+                                  className="tabular-nums-mono text-[9px] px-1.5 py-0.5 rounded border"
+                                  style={{
+                                    borderColor: childBadge.color,
+                                    color: childBadge.color,
+                                  }}
+                                >
+                                  {childBadge.label}
+                                </span>
+                              </td>
+                              <td className="py-2 px-4 text-[var(--plx-text)]">
+                                {childNode.title}
+                              </td>
+                              <td className="py-2 px-4 text-[var(--plx-text-muted)]">
+                                {childNode.owner || '—'}
+                              </td>
+                              <td className="py-2 px-4 tabular-nums-mono text-[var(--plx-text)]">
+                                {childMetrics ? formatMinutes(childMetrics.touchMinutes) : '—'}
+                              </td>
+                              <td className="py-2 px-4 tabular-nums-mono text-[var(--plx-text-muted)]">
+                                {childMetrics ? formatMinutes(childMetrics.waitMinutes) : '—'}
+                              </td>
+                              <td className="py-2 px-4 tabular-nums-mono text-[var(--plx-text)]">
+                                {childMetrics
+                                  ? formatCurrencyGbp(childMetrics.annualCostGbp * scaleFactor)
+                                  : '—'}
+                              </td>
+                              <td className="py-2 px-4">
+                                <span
+                                  className="tabular-nums-mono text-[9.5px] px-1.5 py-0.5 rounded border"
+                                  style={{
+                                    borderColor: childNode.hasFriction
+                                      ? 'var(--prism-danger)'
+                                      : 'var(--plx-border)',
+                                    color: childNode.hasFriction
+                                      ? 'var(--prism-danger)'
+                                      : 'var(--plx-text-muted)',
+                                  }}
+                                >
+                                  {childNode.hasFriction
+                                    ? childNode.frictionSeverity.toUpperCase()
+                                    : 'CLEAR'}
+                                </span>
+                              </td>
+                              <td className="py-2 px-4 text-right" />
+                            </tr>
+                          );
+                        })}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

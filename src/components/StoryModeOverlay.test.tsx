@@ -26,6 +26,10 @@ describe('StoryModeOverlay — Guided Executive Walkthrough', () => {
       />
     );
 
+    // Resting bar displays clean stage title without clutter; opening Details reveals BPMN shape & step info
+    expect(screen.getByText('Engagement Executed')).toBeTruthy();
+    expect(screen.queryByText('Event')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Details/i }));
     expect(screen.getByText('Event')).toBeTruthy();
     expect(screen.queryByText(/Milestone/i)).toBeNull();
 

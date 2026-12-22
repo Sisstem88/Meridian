@@ -293,7 +293,14 @@ export const MERIDIAN_MCP_TOOLS: McpToolDefinition[] = [
         mapId: { type: 'string' },
         nodeId: { type: 'string', description: 'Existing node ID to update, or omit to add a new stage.' },
         title: { type: 'string' },
-        shape: { type: 'string', enum: ['terminal', 'action', 'touchpoint', 'decision', 'document'] },
+        shape: {
+          type: 'string',
+          enum: ['terminal', 'action', 'touchpoint', 'decision', 'document', 'subprocess'],
+        },
+        subProcessMapId: {
+          type: 'string',
+          description: 'Linked child ProcessMap ID when shape is subprocess.',
+        },
         lane: { type: 'string', enum: ['external', 'spine', 'internal'] },
         stepCode: { type: 'string' },
         owner: { type: 'string' },
@@ -437,7 +444,7 @@ export function callMeridianTool(
     switch (name) {
       case 'meridian_list_maps': {
         const summary = snapshot.maps.map((m) => {
-          const a = analyseProcessMap(m);
+          const a = analyseProcessMap(m, snapshot.maps);
           return {
             id: m.id,
             code: m.code,
@@ -457,7 +464,7 @@ export function callMeridianTool(
 
       case 'meridian_get_map': {
         const map = resolveMap(snapshot, args.mapId);
-        const analytics = analyseProcessMap(map);
+        const analytics = analyseProcessMap(map, snapshot.maps);
         return ok(
           JSON.stringify(
             {
@@ -556,7 +563,9 @@ export function callMeridianTool(
                 ? { width: 224, height: 66 }
                 : shape === 'touchpoint'
                   ? { width: 304, height: 74 }
-                  : { width: 296, height: 76 };
+                  : shape === 'subprocess'
+                    ? { width: 304, height: 84 }
+                    : { width: 296, height: 76 };
 
         const updatedNode: ProcessNode = {
           id: existing?.id ?? `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -570,6 +579,14 @@ export function callMeridianTool(
           ...(shape === 'decision' ? { gatewayKind: existing?.gatewayKind ?? 'xor' } : {}),
           ...(shape === 'action' || shape === 'touchpoint'
             ? { taskKind: existing?.taskKind ?? 'manual' }
+            : {}),
+          ...(shape === 'subprocess'
+            ? {
+                subProcessMapId:
+                  typeof args.subProcessMapId === 'string'
+                    ? args.subProcessMapId
+                    : existing?.subProcessMapId,
+              }
             : {}),
           lane,
           x: lane === 'external' ? -285 : lane === 'internal' ? 285 : 0,
@@ -692,7 +709,7 @@ export function callMeridianTool(
 
       case 'meridian_analyse_map': {
         const map = resolveMap(snapshot, args.mapId);
-        const a = analyseProcessMap(map);
+        const a = analyseProcessMap(map, snapshot.maps);
         const payload = {
           ...a,
           perNode: Object.fromEntries(a.perNode.entries()),
@@ -710,7 +727,7 @@ export function callMeridianTool(
       case 'meridian_compare_scenarios': {
         const asIs = resolveMap(snapshot, args.asIsMapId);
         const toBe = resolveMap(snapshot, args.toBeMapId);
-        const diff = compareProcessMaps(asIs, toBe);
+        const diff = compareProcessMaps(asIs, toBe, snapshot.maps);
         const summary = {
           asIs: { id: asIs.id, code: asIs.code, title: asIs.title },
           toBe: { id: toBe.id, code: toBe.code, title: toBe.title },

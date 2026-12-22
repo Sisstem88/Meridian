@@ -67,7 +67,8 @@ function hasMaterialNodeDifference(asIs: ProcessNode, toBe: ProcessNode): boolea
  */
 export function compareProcessMaps(
   asIsMap: ProcessMap,
-  toBeMap: ProcessMap
+  toBeMap: ProcessMap,
+  allMaps: ProcessMap[] = []
 ): ProcessMapDiff {
   const asIsById = new Map(asIsMap.nodes.map((n) => [n.id, n]));
   const matchedAsIsToToBe = new Map<string, string>();
@@ -149,8 +150,8 @@ export function compareProcessMaps(
     }
   }
 
-  const asIsAnalytics = analyseProcessMap(asIsMap);
-  const toBeAnalytics = analyseProcessMap(toBeMap);
+  const asIsAnalytics = analyseProcessMap(asIsMap, allMaps);
+  const toBeAnalytics = analyseProcessMap(toBeMap, allMaps);
 
   const leadMinutesDelta = Math.round(
     toBeAnalytics.totalLeadMinutes - asIsAnalytics.totalLeadMinutes

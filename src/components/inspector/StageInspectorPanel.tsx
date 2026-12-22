@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AlertTriangle, Clock, Copy, Link2, Plus, Trash2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, Clock, Copy, Layers, Link2, Maximize2, Plus, Trash2, X } from 'lucide-react';
 import {
   EventRole,
   EventTrigger,
@@ -12,11 +12,18 @@ import {
   TaskKind,
 } from '../../types/process';
 import {
+  analyseProcessMap,
+  formatCurrencyGbp,
+  formatMinutes,
   getNodeHourlyRate,
   getNodeTouchMinutes,
   getNodeWaitMinutes,
 } from '../../utils/analytics';
 import { buildFrictionTicket } from '../../utils/issueHooks';
+import {
+  SUBPROCESS_NODE_DIMENSIONS,
+  getAvailableSubProcessTargets,
+} from '../../utils/subprocess';
 
 const SHAPES: { id: ShapeKind; label: string }[] = [
   { id: 'action', label: 'Task' },
@@ -24,6 +31,7 @@ const SHAPES: { id: ShapeKind; label: string }[] = [
   { id: 'decision', label: 'Gateway ◇' },
   { id: 'document', label: 'Data Obj' },
   { id: 'touchpoint', label: 'Touchpoint' },
+  { id: 'subprocess', label: 'Sub-Proc' },
 ];
 
 const EVENT_ROLES: { id: EventRole; label: string }[] = [
@@ -64,30 +72,56 @@ const SEVERITIES: { id: FrictionSeverity; label: string }[] = [
   { id: 'critical', label: 'Critical' },
 ];
 
-interface StageInspectorPanelProps {
+export interface StageInspectorPanelProps {
   map: ProcessMap;
+  allMaps?: ProcessMap[];
   node: ProcessNode;
+  contained?: boolean;
   onClose: () => void;
   onUpdateNode: (nodeId: string, patch: Partial<ProcessNode>) => void;
   onDuplicateNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onCreateEdge: (sourceId: string, targetId: string) => void;
+  onOpenSubProcess?: (nodeId: string) => void;
+  onCreateLinkedSubProcess?: (nodeId: string) => void;
   onFlushHistory?: () => void;
 }
 
 export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
   map,
+  allMaps = [],
   node,
+  contained = false,
   onClose,
   onUpdateNode,
   onDuplicateNode,
   onDeleteNode,
   onCreateEdge,
+  onOpenSubProcess,
+  onCreateLinkedSubProcess,
   onFlushHistory,
 }) => {
   const [newSystem, setNewSystem] = useState('');
   const [connectTargetId, setConnectTargetId] = useState('');
   const [copiedTicketType, setCopiedTicketType] = useState<'md' | 'jira' | null>(null);
+
+  const subProcessSummary = useMemo(() => {
+    if (node.shape !== 'subprocess') return undefined;
+    return analyseProcessMap(map, allMaps).perNode.get(node.id)?.subProcess;
+  }, [node.shape, node.id, map, allMaps]);
+
+  const availableTargets = useMemo(() => {
+    if (node.shape !== 'subprocess') return [];
+    return getAvailableSubProcessTargets(map.id, allMaps);
+  }, [node.shape, map.id, allMaps]);
+
+  const isAutoRollupActive = Boolean(
+    node.shape === 'subprocess' &&
+      subProcessSummary &&
+      !subProcessSummary.isMissing &&
+      !subProcessSummary.isCycle &&
+      !node.subProcessManualOverride
+  );
 
   const handleAddSystem = () => {
     const trimmed = newSystem.trim();
@@ -122,8 +156,13 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
             ? { width: 224, height: 66 }
             : shape === 'touchpoint'
               ? { width: 304, height: 74 }
-              : { width: 296, height: 76 };
+              : shape === 'subprocess'
+                ? SUBPROCESS_NODE_DIMENSIONS
+                : { width: 296, height: 76 };
     onUpdateNode(node.id, { shape, ...dims });
+    if (shape === 'subprocess' && !node.subProcessMapId && onCreateLinkedSubProcess) {
+      onCreateLinkedSubProcess(node.id);
+    }
   };
 
   const handleCopyTicket = (mode: 'md' | 'jira') => {
@@ -137,7 +176,11 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
   return (
     <aside
       onBlurCapture={onFlushHistory}
-      className="fixed top-16 right-4 bottom-16 w-[340px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+      className={
+        contained
+          ? 'relative w-[310px] shrink-0 h-full border-l border-[var(--plx-border)] bg-[var(--plx-surface)] flex flex-col overflow-hidden'
+          : 'fixed top-16 right-4 bottom-16 w-[340px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden'
+      }
     >
       <div className="px-4 py-3 plx-header-strip flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -202,6 +245,91 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
             })}
           </div>
         </div>
+
+        {node.shape === 'subprocess' && (
+          <div className="rounded-xl border border-[var(--plx-border)] bg-[var(--plx-bg)] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5" style={{ color: 'var(--prism-primary)' }} />
+                <span className="tabular-nums-mono text-[10px] tracking-[0.14em] uppercase">
+                  Linked Sub-Process
+                </span>
+              </div>
+              {subProcessSummary && !subProcessSummary.isMissing && !subProcessSummary.isCycle && (
+                <span className="tabular-nums-mono text-[9.5px] text-[var(--plx-text-muted)]">
+                  {subProcessSummary.stepCount} steps
+                </span>
+              )}
+            </div>
+
+            <select
+              value={node.subProcessMapId ?? ''}
+              onChange={(e) =>
+                onUpdateNode(node.id, {
+                  subProcessMapId: e.target.value || undefined,
+                })
+              }
+              className="w-full h-8 px-2 rounded-lg border text-xs"
+            >
+              <option value="">Select linked workflow…</option>
+              {availableTargets.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.code ? `${candidate.code} · ` : ''}
+                  {candidate.title}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-1.5">
+              {onOpenSubProcess && node.subProcessMapId && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSubProcess(node.id)}
+                  className="flex-1 h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-950 inline-flex items-center justify-center gap-1.5"
+                  style={{ backgroundColor: 'var(--prism-primary)' }}
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Open Sub-Canvas</span>
+                </button>
+              )}
+              {onCreateLinkedSubProcess && (
+                <button
+                  type="button"
+                  onClick={() => onCreateLinkedSubProcess(node.id)}
+                  className="h-8 px-2.5 rounded-lg border border-[var(--plx-border)] hover:border-[var(--prism-primary)] text-xs font-medium text-[var(--plx-text)] inline-flex items-center justify-center gap-1 shrink-0"
+                  title="Create a brand-new child map and link it here"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Map</span>
+                </button>
+              )}
+            </div>
+
+            {subProcessSummary && !subProcessSummary.isMissing && !subProcessSummary.isCycle && (
+              <div className="pt-1 border-t border-[var(--plx-border)]/70 flex items-center justify-between text-[10px] tabular-nums-mono text-[var(--plx-text-muted)]">
+                <span>
+                  Rollup: {formatMinutes(subProcessSummary.touchMinutes + subProcessSummary.waitMinutes)} ·{' '}
+                  {formatCurrencyGbp(subProcessSummary.singleRunCostGbp)}/run
+                </span>
+                <span>{subProcessSummary.boundaryCrossings} crossings</span>
+              </div>
+            )}
+
+            <label className="flex items-center justify-between gap-2 pt-1 cursor-pointer">
+              <span className="text-[11px] text-[var(--plx-text-muted)]">
+                Manual time &amp; cost override
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(node.subProcessManualOverride)}
+                onChange={(e) =>
+                  onUpdateNode(node.id, { subProcessManualOverride: e.target.checked })
+                }
+                className="rounded border-[var(--plx-border)]"
+              />
+            </label>
+          </div>
+        )}
 
         {node.shape === 'terminal' && (
           <div className="space-y-3">
@@ -455,13 +583,26 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
         </div>
 
         <div className="rounded-xl border border-[var(--plx-border)] bg-[var(--plx-bg)] p-3 space-y-2.5">
-          <div className="flex items-center gap-2">
-            <Clock className="w-3.5 h-3.5" style={{ color: 'var(--prism-primary)' }} />
-            <span className="tabular-nums-mono text-[10px] tracking-[0.14em] uppercase">
-              Time &amp; Cost Telemetry
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="w-3.5 h-3.5" style={{ color: 'var(--prism-primary)' }} />
+              <span className="tabular-nums-mono text-[10px] tracking-[0.14em] uppercase">
+                Time &amp; Cost Telemetry
+              </span>
+            </div>
+            {isAutoRollupActive && (
+              <span
+                className="tabular-nums-mono text-[9px] px-1.5 py-0.5 rounded border"
+                style={{
+                  borderColor: 'var(--prism-primary)',
+                  color: 'var(--prism-primary)',
+                }}
+              >
+                Auto Rollup
+              </span>
+            )}
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className={`grid grid-cols-3 gap-2 ${isAutoRollupActive ? 'opacity-60' : ''}`}>
             <div>
               <label className="block tabular-nums-mono text-[9.5px] text-[var(--plx-text-muted)] mb-1">
                 Touch (m)
@@ -469,7 +610,12 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
               <input
                 type="number"
                 min={0}
-                value={getNodeTouchMinutes(node)}
+                disabled={isAutoRollupActive}
+                value={
+                  isAutoRollupActive
+                    ? Math.round(subProcessSummary?.touchMinutes ?? 0)
+                    : getNodeTouchMinutes(node)
+                }
                 onChange={(e) =>
                   onUpdateNode(node.id, {
                     touchMinutes: Math.max(0, Number(e.target.value) || 0),
@@ -485,7 +631,12 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
               <input
                 type="number"
                 min={0}
-                value={getNodeWaitMinutes(node)}
+                disabled={isAutoRollupActive}
+                value={
+                  isAutoRollupActive
+                    ? Math.round(subProcessSummary?.waitMinutes ?? 0)
+                    : getNodeWaitMinutes(node)
+                }
                 onChange={(e) =>
                   onUpdateNode(node.id, {
                     waitMinutes: Math.max(0, Number(e.target.value) || 0),
@@ -501,6 +652,7 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
               <input
                 type="number"
                 min={0}
+                disabled={isAutoRollupActive}
                 value={getNodeHourlyRate(node)}
                 onChange={(e) =>
                   onUpdateNode(node.id, {
@@ -511,6 +663,11 @@ export const StageInspectorPanel: React.FC<StageInspectorPanelProps> = ({
               />
             </div>
           </div>
+          {isAutoRollupActive && (
+            <p className="text-[10.5px] text-[var(--plx-text-muted)]">
+              Auto-rolled up from {subProcessSummary?.childMapCode || 'linked sub-process'}. Enable manual override above to enter custom figures.
+            </p>
+          )}
         </div>
 
         <div className="rounded-xl border border-[var(--plx-border)] bg-[var(--plx-bg)] p-3 space-y-2.5">

@@ -7,6 +7,7 @@ import {
   parseMermaidFlowchart,
   parseVsdxArrayBuffer,
 } from './interchange';
+import { SUBPROCESS_NODE_DIMENSIONS } from './subprocess';
 
 /** Builds a minimal valid uncompressed (STORE) ZIP binary buffer containing the provided file map. */
 function buildMockZipBuffer(files: Record<string, string>): ArrayBuffer {
@@ -144,5 +145,215 @@ describe('Ecosystem Interchange — Mermaid, BPMN 2.0 XML & Visio (.vsdx)', () =
     expect(map.nodes.some((n) => n.shape === 'decision' && n.title === 'Approved?')).toBe(true);
     expect(map.nodes.some((n) => n.lane === 'internal' && n.title === 'Internal Fulfilment')).toBe(true);
     expect(map.edges[0].label).toBe('Yes');
+  });
+
+  it('exports and re-imports subprocess Call Activities as <bpmn:callActivity>', () => {
+    const base = SAMPLE_MAPS[0];
+    const mapWithSub = {
+      ...base,
+      nodes: [
+        ...base.nodes,
+        {
+          id: 'sub-node-1',
+          shape: 'subprocess' as const,
+          subProcessMapId: 'sub-target-99',
+          lane: 'internal' as const,
+          x: 285,
+          y: 980,
+          width: 304,
+          height: 84,
+          stepCode: '08',
+          title: 'Vendor Security Review',
+          description: '',
+          owner: 'Security',
+          systems: [],
+          duration: '',
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+      ],
+    };
+
+    const xml = buildBpmnXml(mapWithSub);
+    expect(xml).toContain('<bpmn:callActivity');
+    expect(xml).toContain('calledElement="sub-target-99"');
+
+    const parsed = parseBpmnXml(xml);
+    const subNode = parsed.nodes.find((n) => n.id === 'sub-node-1');
+    expect(subNode?.shape).toBe('subprocess');
+    expect(subNode?.subProcessMapId).toBe('sub-target-99');
+  });
+
+  it('bundles recursive child sub-processes in BPMN XML with cycle safety while keeping root process first', () => {
+    const rootBase = SAMPLE_MAPS[0];
+    const childBase = SAMPLE_MAPS[1];
+    const grandChildBase = SAMPLE_MAPS[2];
+
+    const rootMap = {
+      ...rootBase,
+      id: 'root-map',
+      code: 'ROOT-01',
+      title: 'Root Onboarding Flow',
+      nodes: [
+        ...rootBase.nodes,
+        {
+          id: 'root-sub-1',
+          shape: 'subprocess' as const,
+          subProcessMapId: 'child-map',
+          lane: 'spine' as const,
+          x: 0,
+          y: 980,
+          ...SUBPROCESS_NODE_DIMENSIONS,
+          stepCode: '09',
+          title: 'Nested Screening',
+          description: '',
+          owner: 'Compliance',
+          systems: [],
+          duration: '',
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+      ],
+    };
+
+    const childMap = {
+      ...childBase,
+      id: 'child-map',
+      code: 'SUB-01',
+      title: 'Screening Sub-Process',
+      nodes: [
+        ...childBase.nodes,
+        {
+          id: 'child-sub-1',
+          shape: 'subprocess' as const,
+          subProcessMapId: 'grandchild-map',
+          lane: 'internal' as const,
+          x: 285,
+          y: 620,
+          ...SUBPROCESS_NODE_DIMENSIONS,
+          stepCode: '05',
+          title: 'Deep Sanction Check',
+          description: '',
+          owner: 'Risk',
+          systems: [],
+          duration: '',
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+      ],
+    };
+
+    // Introduce intentional cycles back to root-map and child-map
+    const grandChildMap = {
+      ...grandChildBase,
+      id: 'grandchild-map',
+      code: 'SUB-02',
+      title: 'Sanction Check Detail',
+      nodes: [
+        ...grandChildBase.nodes,
+        {
+          id: 'gc-cycle-root',
+          shape: 'subprocess' as const,
+          subProcessMapId: 'root-map',
+          lane: 'spine' as const,
+          x: 0,
+          y: 700,
+          ...SUBPROCESS_NODE_DIMENSIONS,
+          stepCode: '06',
+          title: 'Cycle Back To Root',
+          description: '',
+          owner: 'Risk',
+          systems: [],
+          duration: '',
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+        {
+          id: 'gc-cycle-child',
+          shape: 'subprocess' as const,
+          subProcessMapId: 'child-map',
+          lane: 'spine' as const,
+          x: 0,
+          y: 800,
+          ...SUBPROCESS_NODE_DIMENSIONS,
+          stepCode: '07',
+          title: 'Cycle Back To Child',
+          description: '',
+          owner: 'Risk',
+          systems: [],
+          duration: '',
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+      ],
+    };
+
+    const xml = buildBpmnXml(rootMap, [rootMap, childMap, grandChildMap]);
+    const processMatches = xml.match(/<bpmn:process\b/g) ?? [];
+    expect(processMatches.length).toBe(3);
+
+    // Root process must remain first so parseBpmnXml extracts the primary workflow
+    const firstProcessIdx = xml.indexOf('meridian:mapId="root-map"');
+    const secondProcessIdx = xml.indexOf('meridian:mapId="child-map"');
+    const thirdProcessIdx = xml.indexOf('meridian:mapId="grandchild-map"');
+    expect(firstProcessIdx).toBeGreaterThan(-1);
+    expect(secondProcessIdx).toBeGreaterThan(firstProcessIdx);
+    expect(thirdProcessIdx).toBeGreaterThan(secondProcessIdx);
+
+    const parsed = parseBpmnXml(xml);
+    expect(parsed.title).toBe('Root Onboarding Flow');
+    expect(parsed.nodes.length).toBe(rootMap.nodes.length);
+    expect(parsed.edges.length).toBe(rootMap.edges.length);
+    expect(parsed.nodes.find((n) => n.id === 'root-sub-1')?.subProcessMapId).toBe('child-map');
+  });
+
+  it('round-trips Mermaid subroutine [[...]] syntax for subprocess nodes', () => {
+    const base = SAMPLE_MAPS[0];
+    const childMap = {
+      ...SAMPLE_MAPS[1],
+      id: 'sub-mmd-1',
+      code: 'SUB-07',
+      title: 'KYC Document Verification',
+    };
+    const mapWithSub = {
+      ...base,
+      nodes: [
+        ...base.nodes,
+        {
+          id: 'sub-stage-7',
+          shape: 'subprocess' as const,
+          subProcessMapId: childMap.id,
+          lane: 'spine' as const,
+          x: 0,
+          y: 980,
+          ...SUBPROCESS_NODE_DIMENSIONS,
+          stepCode: '08',
+          title: 'KYC Verification Call',
+          description: '',
+          owner: 'Compliance',
+          systems: [],
+          duration: '',
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+      ],
+    };
+
+    const mmd = buildMermaidFlowchart(mapWithSub, [mapWithSub, childMap]);
+    expect(mmd).toContain('sub-stage-7[["KYC Verification Call"]]');
+    expect(mmd).toContain('SUB-07 - KYC Document Verification');
+
+    const reparsed = parseMermaidFlowchart(mmd);
+    const reparsedSub = reparsed.nodes.find((n) => n.id === 'sub-stage-7');
+    expect(reparsedSub?.shape).toBe('subprocess');
+    expect(reparsedSub?.title).toBe('KYC Verification Call');
+    expect(reparsedSub?.width).toBe(SUBPROCESS_NODE_DIMENSIONS.width);
+    expect(reparsedSub?.height).toBe(SUBPROCESS_NODE_DIMENSIONS.height);
   });
 });

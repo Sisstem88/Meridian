@@ -18,6 +18,7 @@ import {
   resolveEdgeGeometry,
   tidyNodesToSpine,
 } from './geometry';
+import { SUBPROCESS_NODE_DIMENSIONS } from './subprocess';
 
 export interface XmlNode {
   tag: string;
@@ -172,12 +173,14 @@ function inferLaneFromKeywords(text: string, fallback: NodeLane): NodeLane {
 // 1. Bidirectional Mermaid Flowchart Interchange
 // ---------------------------------------------------------------------------
 
-export function buildMermaidFlowchart(map: ProcessMap): string {
+export function buildMermaidFlowchart(
+  map: ProcessMap,
+  allMaps: ProcessMap[] = []
+): string {
   const dir = map.flowDirection === 'bottom-to-top' ? 'BT' : 'TD';
   const lines: string[] = [
     `%% Meridian Workflow: ${sanitizeMermaidText(map.code ? `${map.code} - ${map.title}` : map.title)}`,
     `%% MonthlyVolume: ${map.monthlyVolume ?? 24}`,
-    `flowchart ${dir}`,
   ];
 
   const idMap = new Map<string, string>();
@@ -188,6 +191,22 @@ export function buildMermaidFlowchart(map: ProcessMap): string {
     usedIds.add(base);
     idMap.set(n.id, base);
   });
+
+  if (allMaps.length > 0) {
+    const byId = new Map(allMaps.map((m) => [m.id, m]));
+    for (const n of map.nodes) {
+      if (n.shape === 'subprocess' && n.subProcessMapId) {
+        const linked = byId.get(n.subProcessMapId);
+        if (linked) {
+          lines.push(
+            `%% SubProcess ${idMap.get(n.id)}: ${sanitizeMermaidText(linked.code || linked.id)} - ${sanitizeMermaidText(linked.title)}`
+          );
+        }
+      }
+    }
+  }
+
+  lines.push(`flowchart ${dir}`);
 
   const formatMermaidNode = (n: ProcessNode): string => {
     const mid = idMap.get(n.id)!;
@@ -201,6 +220,8 @@ export function buildMermaidFlowchart(map: ProcessMap): string {
         return `    ${mid}[/"${label}"/]`;
       case 'touchpoint':
         return `    ${mid}{{"${label}"}}`;
+      case 'subprocess':
+        return `    ${mid}[["${label}"]]`;
       default:
         return `    ${mid}["${label}"]`;
     }
@@ -247,8 +268,8 @@ export function buildMermaidFlowchart(map: ProcessMap): string {
   return lines.join('\n');
 }
 
-export function exportMapAsMermaid(map: ProcessMap): void {
-  const mmd = buildMermaidFlowchart(map);
+export function exportMapAsMermaid(map: ProcessMap, allMaps: ProcessMap[] = []): void {
+  const mmd = buildMermaidFlowchart(map, allMaps);
   const blob = new Blob([mmd], { type: 'text/plain;charset=utf-8' });
   const filename = `${(map.code || map.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.mmd`;
   const url = URL.createObjectURL(blob);
@@ -272,6 +293,7 @@ function parseMermaidNodeToken(rawToken: string): ParsedMermaidToken | null {
   const patterns: { re: RegExp; shape: ShapeKind }[] = [
     { re: /^([a-zA-Z0-9_-]+)\(\(\s*"?([\s\S]*?)"?\s*\)\)$/, shape: 'terminal' },
     { re: /^([a-zA-Z0-9_-]+)\(\[\s*"?([\s\S]*?)"?\s*\]\)$/, shape: 'terminal' },
+    { re: /^([a-zA-Z0-9_-]+)\[\[\s*"?([\s\S]*?)"?\s*\]\]$/, shape: 'subprocess' },
     { re: /^([a-zA-Z0-9_-]+)\{\{\s*"?([\s\S]*?)"?\s*\}\}$/, shape: 'touchpoint' },
     { re: /^([a-zA-Z0-9_-]+)\{\s*"?([\s\S]*?)"?\s*\}$/, shape: 'decision' },
     { re: /^([a-zA-Z0-9_-]+)\[\/\s*"?([\s\S]*?)"?\s*\/\]$/, shape: 'document' },
@@ -454,7 +476,9 @@ export function parseMermaidFlowchart(
             ? { width: 224, height: 66 }
             : rec.shape === 'touchpoint'
               ? { width: 304, height: 74 }
-              : { width: 296, height: 76 };
+              : rec.shape === 'subprocess'
+                ? SUBPROCESS_NODE_DIMENSIONS
+                : { width: 296, height: 76 };
 
     const isFrictionEdgeTarget = edges.some(
       (e) => e.style === 'friction' && (e.sourceId === rec.id || e.targetId === rec.id)
@@ -492,7 +516,8 @@ export function parseMermaidFlowchart(
       description: '',
       owner: rec.lane === 'external' ? 'External Party' : 'Internal Owner',
       systems: [],
-      duration: rec.shape === 'terminal' ? 'Trigger' : '20 mins',
+      duration:
+        rec.shape === 'terminal' ? 'Trigger' : rec.shape === 'subprocess' ? '' : '20 mins',
       hasFriction: isFrictionEdgeTarget && rec.shape === 'action',
       frictionSeverity: 'moderate',
       frictionNote: '',
@@ -521,17 +546,20 @@ export function parseMermaidFlowchart(
 // 2. Bidirectional BPMN 2.0 XML (.bpmn) Interchange
 // ---------------------------------------------------------------------------
 
-export function buildBpmnXml(map: ProcessMap): string {
-  const processId = slugifyId(`Process_${map.code || map.id}`, 'Process_Meridian');
+function buildBpmnProcessBlock(
+  targetMap: ProcessMap,
+  processId: string,
+  laneSuffix = ''
+): string {
   const laneRefs: Record<NodeLane, string[]> = {
     external: [],
     spine: [],
     internal: [],
   };
-  map.nodes.forEach((n) => laneRefs[n.lane].push(n.id));
+  targetMap.nodes.forEach((n) => laneRefs[n.lane].push(n.id));
 
   const elementXml: string[] = [];
-  map.nodes.forEach((n) => {
+  targetMap.nodes.forEach((n) => {
     const id = escapeXml(n.id);
     const name = escapeXml(n.title);
     const docMeta = [
@@ -575,7 +603,17 @@ export function buildBpmnXml(map: ProcessMap): string {
             : 'bpmn:exclusiveGateway';
       elementXml.push(`    <${tag} id="${id}" name="${name}">${docTag}</${tag}>`);
     } else if (n.shape === 'document') {
-      elementXml.push(`    <bpmn:dataObjectReference id="${id}" name="${name}">${docTag}</bpmn:dataObjectReference>`);
+      elementXml.push(
+        `    <bpmn:dataObjectReference id="${id}" name="${name}">${docTag}</bpmn:dataObjectReference>`
+      );
+    } else if (n.shape === 'subprocess') {
+      const subId = n.subProcessMapId ? escapeXml(n.subProcessMapId) : '';
+      const calledAttr = subId
+        ? ` calledElement="${subId}" meridian:subProcessMapId="${subId}"`
+        : '';
+      elementXml.push(
+        `    <bpmn:callActivity id="${id}" name="${name}"${calledAttr}>${docTag}</bpmn:callActivity>`
+      );
     } else {
       const tk = n.taskKind ?? 'manual';
       const tag =
@@ -590,7 +628,7 @@ export function buildBpmnXml(map: ProcessMap): string {
   });
 
   const flowXml: string[] = [];
-  map.edges.forEach((e) => {
+  targetMap.edges.forEach((e) => {
     const probAttr =
       typeof e.probabilityPct === 'number'
         ? ` meridian:probabilityPct="${Math.round(e.probabilityPct)}"`
@@ -602,6 +640,65 @@ export function buildBpmnXml(map: ProcessMap): string {
     );
   });
 
+  const laneSetId = laneSuffix ? `LaneSet${laneSuffix}` : 'LaneSet_1';
+
+  return `  <bpmn:process id="${escapeXml(processId)}" name="${escapeXml(targetMap.title)}" isExecutable="false" meridian:mapId="${escapeXml(targetMap.id)}" meridian:code="${escapeXml(targetMap.code)}" meridian:flowDirection="${targetMap.flowDirection}" meridian:monthlyVolume="${targetMap.monthlyVolume ?? 24}">
+    <bpmn:laneSet id="${laneSetId}">
+      <bpmn:lane id="Lane_External${laneSuffix}" name="External Territory">
+${laneRefs.external.map((r) => `        <bpmn:flowNodeRef>${escapeXml(r)}</bpmn:flowNodeRef>`).join('\n')}
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Spine${laneSuffix}" name="Meridian Spine">
+${laneRefs.spine.map((r) => `        <bpmn:flowNodeRef>${escapeXml(r)}</bpmn:flowNodeRef>`).join('\n')}
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Internal${laneSuffix}" name="Internal Territory">
+${laneRefs.internal.map((r) => `        <bpmn:flowNodeRef>${escapeXml(r)}</bpmn:flowNodeRef>`).join('\n')}
+      </bpmn:lane>
+    </bpmn:laneSet>
+${elementXml.join('\n')}
+${flowXml.join('\n')}
+  </bpmn:process>`;
+}
+
+export function buildBpmnXml(map: ProcessMap, allMaps: ProcessMap[] = []): string {
+  const visited = new Set<string>([map.id]);
+  const bundledMaps: ProcessMap[] = [map];
+
+  if (allMaps.length > 0) {
+    const mapById = new Map(allMaps.map((m) => [m.id, m]));
+    const queue: ProcessMap[] = [map];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const node of current.nodes) {
+        if (node.shape !== 'subprocess' || !node.subProcessMapId) continue;
+        const child = mapById.get(node.subProcessMapId);
+        if (!child || visited.has(child.id)) continue;
+        visited.add(child.id);
+        bundledMaps.push(child);
+        queue.push(child);
+      }
+    }
+  }
+
+  const usedProcessIds = new Set<string>();
+  const processBlocks = bundledMaps.map((targetMap, idx) => {
+    const baseId = slugifyId(
+      `Process_${targetMap.code || targetMap.id}`,
+      idx === 0 ? 'Process_Meridian' : `Process_Sub_${idx}`
+    );
+    let uniqueId = baseId;
+    let suffixNum = 2;
+    while (usedProcessIds.has(uniqueId)) {
+      uniqueId = `${baseId}_${suffixNum}`;
+      suffixNum += 1;
+    }
+    usedProcessIds.add(uniqueId);
+    return {
+      processId: uniqueId,
+      xml: buildBpmnProcessBlock(targetMap, uniqueId, idx === 0 ? '' : `_${idx + 1}`),
+    };
+  });
+
+  const rootProcessId = processBlocks[0].processId;
   const range = getVerticalRange(map.nodes);
   const boundsMap = new Map(
     map.nodes.map((n) => [n.id, getNodeVisualBounds(n, map.flowDirection, range)])
@@ -654,23 +751,9 @@ export function buildBpmnXml(map: ProcessMap): string {
   xmlns:meridian="https://meridian.local/schema/1.0"
   id="Definitions_${escapeXml(map.id)}"
   targetNamespace="http://bpmn.io/schema/bpmn">
-  <bpmn:process id="${escapeXml(processId)}" name="${escapeXml(map.title)}" isExecutable="false" meridian:code="${escapeXml(map.code)}" meridian:flowDirection="${map.flowDirection}" meridian:monthlyVolume="${map.monthlyVolume ?? 24}">
-    <bpmn:laneSet id="LaneSet_1">
-      <bpmn:lane id="Lane_External" name="External Territory">
-${laneRefs.external.map((r) => `        <bpmn:flowNodeRef>${escapeXml(r)}</bpmn:flowNodeRef>`).join('\n')}
-      </bpmn:lane>
-      <bpmn:lane id="Lane_Spine" name="Meridian Spine">
-${laneRefs.spine.map((r) => `        <bpmn:flowNodeRef>${escapeXml(r)}</bpmn:flowNodeRef>`).join('\n')}
-      </bpmn:lane>
-      <bpmn:lane id="Lane_Internal" name="Internal Territory">
-${laneRefs.internal.map((r) => `        <bpmn:flowNodeRef>${escapeXml(r)}</bpmn:flowNodeRef>`).join('\n')}
-      </bpmn:lane>
-    </bpmn:laneSet>
-${elementXml.join('\n')}
-${flowXml.join('\n')}
-  </bpmn:process>
+${processBlocks.map((p) => p.xml).join('\n')}
   <bpmndi:BPMNDiagram id="BPMNDiagram_1">
-    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="${escapeXml(processId)}">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="${escapeXml(rootProcessId)}">
 ${shapeDiXml}
 ${edgeDiXml}
     </bpmndi:BPMNPlane>
@@ -678,8 +761,8 @@ ${edgeDiXml}
 </bpmn:definitions>`;
 }
 
-export function exportMapAsBpmnXml(map: ProcessMap): void {
-  const xml = buildBpmnXml(map);
+export function exportMapAsBpmnXml(map: ProcessMap, allMaps: ProcessMap[] = []): void {
+  const xml = buildBpmnXml(map, allMaps);
   const blob = new Blob([xml], { type: 'application/bpmn+xml;charset=utf-8' });
   const filename = `${(map.code || map.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bpmn`;
   const url = URL.createObjectURL(blob);
@@ -749,6 +832,8 @@ export function parseBpmnXml(rawXml: string): ProcessMap {
     ['complexGateway', { shape: 'decision', gatewayKind: 'or' }],
     ['dataObjectReference', { shape: 'document' }],
     ['dataStoreReference', { shape: 'document' }],
+    ['callActivity', { shape: 'subprocess' }],
+    ['subProcess', { shape: 'subprocess' }],
     ['task', { shape: 'action', taskKind: 'manual' }],
     ['userTask', { shape: 'action', taskKind: 'manual' }],
     ['manualTask', { shape: 'action', taskKind: 'manual' }],
@@ -805,11 +890,16 @@ export function parseBpmnXml(rawXml: string): ProcessMap {
           ? { width: 72, height: 72 }
           : spec.shape === 'document'
             ? { width: 224, height: 66 }
-            : { width: 296, height: 76 };
+            : spec.shape === 'subprocess'
+              ? { width: 304, height: 84 }
+              : { width: 296, height: 76 };
+
+    const subMapAttr = child.attrs['meridian:subProcessMapId'] || child.attrs.calledElement;
 
     nodes.push({
       id,
       shape: spec.shape,
+      ...(spec.shape === 'subprocess' && subMapAttr ? { subProcessMapId: subMapAttr } : {}),
       ...(spec.shape === 'terminal'
         ? { eventRole: spec.eventRole ?? 'intermediate', eventTrigger }
         : {}),
@@ -864,7 +954,8 @@ export function parseBpmnXml(rawXml: string): ProcessMap {
   const nodeIds = new Set(nodes.map((n) => n.id));
   const edges: ProcessEdge[] = [];
   for (const flowType of ['sequenceFlow', 'messageFlow', 'association'] as const) {
-    for (const fl of findAllByLocalName(root, flowType)) {
+    const searchScope = flowType === 'sequenceFlow' ? processNode : root;
+    for (const fl of findAllByLocalName(searchScope, flowType)) {
       const sourceId = fl.attrs.sourceRef;
       const targetId = fl.attrs.targetRef;
       if (!sourceId || !targetId || !nodeIds.has(sourceId) || !nodeIds.has(targetId)) continue;

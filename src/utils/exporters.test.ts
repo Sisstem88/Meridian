@@ -6,6 +6,7 @@ import {
   buildProcessMapSvg,
   parseImportedMapsJson,
 } from './exporters';
+import { SUBPROCESS_NODE_DIMENSIONS } from './subprocess';
 
 describe('Meridian Item 3 — SVG Export Parity & Telemetry Round-Trip', () => {
   it('dims non-friction edges when Spotlight is active, renders document folds, and includes ROI header telemetry', () => {
@@ -85,5 +86,159 @@ describe('Meridian Item 3 — SVG Export Parity & Telemetry Round-Trip', () => {
     );
     expect(htmlWithDelta).toContain('vs As-Is (PROC-01)');
     expect(htmlWithDelta).toContain('Yes · 25%');
+    expect(htmlWithDelta).not.toContain('Nested Sub-Processes Appendix');
+  });
+
+  it('includes linked sub-process summary lines in Markdown and a Nested Sub-Processes Appendix in Executive HTML', () => {
+    const childMap = {
+      id: 'sub-child-exp-1',
+      code: 'SUB-09',
+      title: 'Enhanced Sanctions & PEP Screening',
+      category: 'Compliance',
+      description: 'Nested compliance verification.',
+      flowDirection: 'top-to-bottom' as const,
+      monthlyVolume: 24,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      nodes: [
+        {
+          id: 'sub-n-ext',
+          shape: 'action' as const,
+          taskKind: 'manual' as const,
+          lane: 'external' as const,
+          x: -285,
+          y: 60,
+          width: 296,
+          height: 76,
+          stepCode: '01',
+          title: 'Client Declaration Upload',
+          description: '',
+          owner: 'Client',
+          systems: ['Portal'],
+          duration: '15 mins',
+          touchMinutes: 15,
+          waitMinutes: 10,
+          hourlyRateGbp: 45,
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+        {
+          id: 'sub-n-spn',
+          shape: 'touchpoint' as const,
+          taskKind: 'service' as const,
+          lane: 'spine' as const,
+          x: 0,
+          y: 180,
+          width: 304,
+          height: 74,
+          stepCode: '02',
+          title: 'Sanctions Gateway Check',
+          description: '',
+          owner: 'Meridian API',
+          systems: ['WorldCheck'],
+          duration: '5 mins',
+          touchMinutes: 5,
+          waitMinutes: 0,
+          hourlyRateGbp: 65,
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+        {
+          id: 'sub-n-int',
+          shape: 'action' as const,
+          taskKind: 'manual' as const,
+          lane: 'internal' as const,
+          x: 285,
+          y: 300,
+          width: 296,
+          height: 76,
+          stepCode: '03',
+          title: 'MLRO Sign-Off Review',
+          description: '',
+          owner: 'Compliance Officer',
+          systems: ['CaseDesk'],
+          duration: '30 mins',
+          touchMinutes: 20,
+          waitMinutes: 10,
+          hourlyRateGbp: 85,
+          hasFriction: true,
+          frictionSeverity: 'moderate' as const,
+          frictionNote: 'Manual escalation queue.',
+        },
+      ],
+      edges: [
+        {
+          id: 'sub-e-1',
+          sourceId: 'sub-n-ext',
+          sourcePort: 'bottom' as const,
+          targetId: 'sub-n-spn',
+          targetPort: 'top' as const,
+          portMode: 'auto' as const,
+          label: 'Submit',
+          style: 'message' as const,
+        },
+        {
+          id: 'sub-e-2',
+          sourceId: 'sub-n-spn',
+          sourcePort: 'bottom' as const,
+          targetId: 'sub-n-int',
+          targetPort: 'top' as const,
+          portMode: 'auto' as const,
+          label: 'Escalate',
+          style: 'solid' as const,
+        },
+      ],
+    };
+
+    const parentMap = {
+      ...SAMPLE_MAPS[0],
+      nodes: [
+        ...SAMPLE_MAPS[0].nodes,
+        {
+          id: 'parent-sub-node',
+          shape: 'subprocess' as const,
+          subProcessMapId: childMap.id,
+          lane: 'spine' as const,
+          x: 0,
+          y: 1100,
+          ...SUBPROCESS_NODE_DIMENSIONS,
+          stepCode: '09',
+          title: 'Run Enhanced Screening',
+          description: '',
+          owner: 'Compliance',
+          systems: [],
+          duration: '',
+          hasFriction: false,
+          frictionSeverity: 'minor' as const,
+          frictionNote: '',
+        },
+      ],
+    };
+
+    const allMaps = [parentMap, childMap];
+    const md = buildProcessMapMarkdown(parentMap, allMaps);
+    expect(md).toContain(
+      '- **Linked Sub-Process:** `SUB-09` · Enhanced Sanctions & PEP Screening (3 steps, 1h, 2 crossings)'
+    );
+
+    const html = buildExecutiveHtmlDocument(
+      parentMap,
+      'standard-cosmic',
+      false,
+      'orthogonal',
+      [],
+      null,
+      allMaps
+    );
+    expect(html).toContain('Nested Sub-Processes Appendix');
+    expect(html).toContain('SUB-09');
+    expect(html).toContain('Enhanced Sanctions &amp; PEP Screening');
+    expect(html).toContain('EXT / SPN / INT');
+    expect(html).toContain('3 steps');
+    expect(html).toContain('2 crossings');
+    expect(html).toContain('Client Declaration Upload');
+    expect(html).toContain('Sanctions Gateway Check');
+    expect(html).toContain('MLRO Sign-Off Review');
   });
 });

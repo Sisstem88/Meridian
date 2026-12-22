@@ -19,9 +19,10 @@ export type MapMetaPatch = Partial<
   >
 >;
 
-interface MapSpecInspectorPanelProps {
+export interface MapSpecInspectorPanelProps {
   map: ProcessMap;
   allMaps: ProcessMap[];
+  contained?: boolean;
   onClose: () => void;
   onSelect: (target: SelectionTarget) => void;
   onUpdateMapMeta: (patch: MapMetaPatch) => void;
@@ -37,6 +38,7 @@ const REVIEW_STATES: { id: ReviewStatus; label: string; color: string }[] = [
 export const MapSpecInspectorPanel: React.FC<MapSpecInspectorPanelProps> = ({
   map,
   allMaps,
+  contained = false,
   onClose,
   onSelect,
   onUpdateMapMeta,
@@ -48,7 +50,11 @@ export const MapSpecInspectorPanel: React.FC<MapSpecInspectorPanelProps> = ({
   return (
     <aside
       onBlurCapture={onFlushHistory}
-      className="fixed top-16 right-4 bottom-16 w-[340px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+      className={
+        contained
+          ? 'relative w-[310px] shrink-0 h-full border-l border-[var(--plx-border)] bg-[var(--plx-surface)] flex flex-col overflow-hidden'
+          : 'fixed top-16 right-4 bottom-16 w-[340px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden'
+      }
     >
       <div className="px-4 py-3 plx-header-strip flex items-center justify-between">
         <div className="flex items-center gap-2">

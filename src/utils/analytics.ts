@@ -1,5 +1,27 @@
 import { ProcessEdge, ProcessMap, ProcessNode } from '../types/process';
 
+export interface SubProcessSummary {
+  childMapId: string;
+  childMapCode: string;
+  childMapTitle: string;
+  stepCount: number;
+  hasExternal: boolean;
+  hasSpine: boolean;
+  hasInternal: boolean;
+  boundaryCrossings: number;
+  systemHops: number;
+  frictionCount: number;
+  touchMinutes: number;
+  waitMinutes: number;
+  singleRunCostGbp: number;
+  annualCostGbp: number;
+  annualFrictionCostGbp: number;
+  isMissing: boolean;
+  isCycle: boolean;
+  isManualOverride: boolean;
+  childAnalytics: ProcessAnalytics | null;
+}
+
 export interface NodeMetrics {
   touchMinutes: number;
   waitMinutes: number;
@@ -8,6 +30,7 @@ export interface NodeMetrics {
   singleRunCostGbp: number;
   annualCostGbp: number;
   annualFrictionCostGbp: number;
+  subProcess?: SubProcessSummary;
 }
 
 export interface ProcessAnalytics {
@@ -17,11 +40,13 @@ export interface ProcessAnalytics {
   totalLeadMinutes: number;
   efficiencyPct: number;
   singleRunCostGbp: number;
+  singleRunFrictionCostGbp: number;
   monthlyCostGbp: number;
   annualCostGbp: number;
   annualFrictionCostGbp: number;
   annualWaitHours: number;
   boundaryCrossings: number;
+  subProcessBoundaryCrossings: number;
   systemHops: number;
   handoffTaxScore: number;
   handoffTaxRating: 'Low' | 'Moderate' | 'High';
@@ -179,11 +204,17 @@ export function formatEdgePillLabel(
 
 /**
  * Computes end-to-end Lead Time, Process Efficiency %, Boundary Tax (EXT <-> INT + system hops),
- * branch-aware XOR/OR/AND probabilities + parallel critical-path timing, and annualised GBP ROI.
+ * branch-aware XOR/OR/AND probabilities + parallel critical-path timing, recursive sub-process
+ * roll-ups, and annualised GBP ROI.
  */
-export function analyseProcessMap(map: ProcessMap): ProcessAnalytics {
+export function analyseProcessMap(
+  map: ProcessMap,
+  allMaps: ProcessMap[] = [],
+  visitedMapIds: Set<string> = new Set([map.id])
+): ProcessAnalytics {
   const monthlyVolume =
     typeof map.monthlyVolume === 'number' && map.monthlyVolume > 0 ? map.monthlyVolume : 24;
+  const workspaceMapById = new Map(allMaps.map((m) => [m.id, m]));
 
   // Canonical progression runs from Point A (lowest canonical y) to Point B (highest canonical y)
   const orderedNodes = [...map.nodes].sort((a, b) => a.y - b.y);
@@ -263,36 +294,125 @@ export function analyseProcessMap(map: ProcessMap): ProcessAnalytics {
   let totalTouchMinutes = 0;
   let totalWaitMinutes = 0;
   let singleRunCostGbp = 0;
+  let singleRunFrictionCostGbp = 0;
   let annualFrictionCostGbp = 0;
   let frictionCount = 0;
+  let subProcessBoundaryCrossings = 0;
+  let subProcessSystemHops = 0;
 
   for (const node of orderedNodes) {
-    const touch = getNodeTouchMinutes(node);
-    const wait = getNodeWaitMinutes(node);
-    nodeBaseTouch.set(node.id, touch);
-    nodeBaseWait.set(node.id, wait);
-
     const execWeight = Math.max(
       0,
       Math.min(2, (forwardReach.get(node.id) ?? 1) + (reworkBonus.get(node.id) ?? 0))
     );
+
+    let subProcess: SubProcessSummary | undefined;
+    if (node.shape === 'subprocess') {
+      const targetId = node.subProcessMapId ?? '';
+      const childMap = targetId ? workspaceMapById.get(targetId) : undefined;
+      const isCycle = Boolean(childMap && visitedMapIds.has(childMap.id));
+      const isMissing = !childMap;
+      const isManualOverride = Boolean(node.subProcessManualOverride);
+
+      let childAnalytics: ProcessAnalytics | null = null;
+      let hasExternal = false;
+      let hasSpine = false;
+      let hasInternal = false;
+
+      if (childMap && !isCycle) {
+        const nextVisited = new Set(visitedMapIds);
+        nextVisited.add(childMap.id);
+        childAnalytics = analyseProcessMap(childMap, allMaps, nextVisited);
+
+        for (const cn of childMap.nodes) {
+          if (cn.lane === 'external') hasExternal = true;
+          else if (cn.lane === 'internal') hasInternal = true;
+          else hasSpine = true;
+
+          const nested = childAnalytics.perNode.get(cn.id)?.subProcess;
+          if (nested) {
+            if (nested.hasExternal) hasExternal = true;
+            if (nested.hasSpine) hasSpine = true;
+            if (nested.hasInternal) hasInternal = true;
+          }
+        }
+      }
+
+      const rolledTouch = childAnalytics ? childAnalytics.totalTouchMinutes : 0;
+      const rolledWait = childAnalytics ? childAnalytics.totalWaitMinutes : 0;
+      const rolledSingleRunCost = childAnalytics ? childAnalytics.singleRunCostGbp : 0;
+      const rolledSingleRunFriction = childAnalytics ? childAnalytics.singleRunFrictionCostGbp : 0;
+
+      subProcess = {
+        childMapId: targetId,
+        childMapCode: childMap?.code ?? 'LINK',
+        childMapTitle: childMap?.title ?? (isMissing ? 'Unlinked Sub-Process' : node.title),
+        stepCount: childMap?.nodes.length ?? 0,
+        hasExternal,
+        hasSpine,
+        hasInternal,
+        boundaryCrossings: childAnalytics?.boundaryCrossings ?? 0,
+        systemHops: childAnalytics?.systemHops ?? 0,
+        frictionCount: childAnalytics?.frictionCount ?? 0,
+        touchMinutes: rolledTouch,
+        waitMinutes: rolledWait,
+        singleRunCostGbp: rolledSingleRunCost * execWeight,
+        annualCostGbp: rolledSingleRunCost * execWeight * monthlyVolume * 12,
+        annualFrictionCostGbp: rolledSingleRunFriction * execWeight * monthlyVolume * 12,
+        isMissing,
+        isCycle,
+        isManualOverride,
+        childAnalytics,
+      };
+    }
+
+    const useChildRollup = Boolean(
+      subProcess && !subProcess.isMissing && !subProcess.isCycle && !subProcess.isManualOverride
+    );
+
+    const touch = useChildRollup ? subProcess!.touchMinutes : getNodeTouchMinutes(node);
+    const wait = useChildRollup ? subProcess!.waitMinutes : getNodeWaitMinutes(node);
+    nodeBaseTouch.set(node.id, touch);
+    nodeBaseWait.set(node.id, wait);
+
     const rate = getNodeHourlyRate(node);
-    const touchCost = ((touch * execWeight) / 60) * rate;
+    const touchCost = useChildRollup
+      ? subProcess!.singleRunCostGbp
+      : ((touch * execWeight) / 60) * rate;
     const weightedTouch = touch * execWeight;
     const weightedWait = wait * execWeight;
 
-    // Wait/queue drag carries an opportunity/rework drag factor when flagged as friction
-    const frictionDragHours = node.hasFriction ? (weightedWait * 0.25 + weightedTouch * 0.5) / 60 : 0;
+    let nodeSingleRunFriction = 0;
+    let nodeFrictionUnits = 0;
+    if (useChildRollup && subProcess) {
+      if (subProcess.frictionCount > 0) {
+        nodeSingleRunFriction =
+          (subProcess.childAnalytics?.singleRunFrictionCostGbp ?? 0) * execWeight;
+        nodeFrictionUnits = subProcess.frictionCount;
+      } else if (node.hasFriction) {
+        const dragHours = (weightedWait * 0.25 + weightedTouch * 0.5) / 60;
+        nodeSingleRunFriction = touchCost * 0.35 + dragHours * rate;
+        nodeFrictionUnits = 1;
+      }
+      if (execWeight > 0) {
+        subProcessBoundaryCrossings += subProcess.boundaryCrossings;
+        subProcessSystemHops += subProcess.systemHops;
+      }
+    } else if (node.hasFriction) {
+      const frictionDragHours = (weightedWait * 0.25 + weightedTouch * 0.5) / 60;
+      nodeSingleRunFriction = touchCost * 0.35 + frictionDragHours * rate;
+      nodeFrictionUnits = 1;
+    }
+
     const nodeAnnualCost = touchCost * monthlyVolume * 12;
-    const nodeAnnualFriction = node.hasFriction
-      ? (touchCost * 0.35 + frictionDragHours * rate) * monthlyVolume * 12
-      : 0;
+    const nodeAnnualFriction = nodeSingleRunFriction * monthlyVolume * 12;
 
     totalTouchMinutes += weightedTouch;
     totalWaitMinutes += weightedWait;
     singleRunCostGbp += touchCost;
-    if (node.hasFriction) {
-      frictionCount += 1;
+    singleRunFrictionCostGbp += nodeSingleRunFriction;
+    if (nodeFrictionUnits > 0) {
+      frictionCount += nodeFrictionUnits;
       annualFrictionCostGbp += nodeAnnualFriction;
     }
 
@@ -303,6 +423,7 @@ export function analyseProcessMap(map: ProcessMap): ProcessAnalytics {
       singleRunCostGbp: touchCost,
       annualCostGbp: nodeAnnualCost,
       annualFrictionCostGbp: nodeAnnualFriction,
+      ...(subProcess ? { subProcess } : {}),
     });
   }
 
@@ -372,13 +493,15 @@ export function analyseProcessMap(map: ProcessMap): ProcessAnalytics {
     }
   }
 
+  const totalBoundaryCrossings = boundaryCrossings + subProcessBoundaryCrossings;
+  const totalSystemHops = systemHops + subProcessSystemHops;
   const totalLeadMinutes = totalTouchMinutes + totalWaitMinutes;
   const efficiencyPct =
     totalLeadMinutes > 0 ? Math.round((totalTouchMinutes / totalLeadMinutes) * 100) : 100;
   const monthlyCostGbp = singleRunCostGbp * monthlyVolume;
   const annualCostGbp = monthlyCostGbp * 12;
   const annualWaitHours = Math.round((totalWaitMinutes * monthlyVolume * 12) / 60);
-  const handoffTaxScore = boundaryCrossings + systemHops;
+  const handoffTaxScore = totalBoundaryCrossings + totalSystemHops;
   const handoffTaxRating: 'Low' | 'Moderate' | 'High' =
     handoffTaxScore >= 10 ? 'High' : handoffTaxScore >= 5 ? 'Moderate' : 'Low';
 
@@ -389,12 +512,14 @@ export function analyseProcessMap(map: ProcessMap): ProcessAnalytics {
     totalLeadMinutes,
     efficiencyPct,
     singleRunCostGbp,
+    singleRunFrictionCostGbp,
     monthlyCostGbp,
     annualCostGbp,
     annualFrictionCostGbp,
     annualWaitHours,
-    boundaryCrossings,
-    systemHops,
+    boundaryCrossings: totalBoundaryCrossings,
+    subProcessBoundaryCrossings,
+    systemHops: totalSystemHops,
     handoffTaxScore,
     handoffTaxRating,
     frictionCount,

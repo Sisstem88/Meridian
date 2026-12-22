@@ -10,10 +10,11 @@ import { EdgeInspectorPanel } from './inspector/EdgeInspectorPanel';
 import { MapMetaPatch, MapSpecInspectorPanel } from './inspector/MapSpecInspectorPanel';
 import { StageInspectorPanel } from './inspector/StageInspectorPanel';
 
-interface NodeInspectorProps {
+export interface NodeInspectorProps {
   map: ProcessMap;
   allMaps?: ProcessMap[];
   selection: SelectionTarget;
+  contained?: boolean;
   onClose: () => void;
   onSelect: (target: SelectionTarget) => void;
   onUpdateMapMeta: (patch: MapMetaPatch) => void;
@@ -25,6 +26,8 @@ interface NodeInspectorProps {
   onUpdateEdge: (edgeId: string, patch: Partial<ProcessEdge>) => void;
   onSwapEdge: (edgeId: string) => void;
   onDeleteEdge: (edgeId: string) => void;
+  onOpenSubProcess?: (nodeId: string) => void;
+  onCreateLinkedSubProcess?: (nodeId: string) => void;
   onFlushHistory?: () => void;
 }
 
@@ -35,6 +38,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   map,
   allMaps = [],
   selection,
+  contained = false,
   onClose,
   onSelect,
   onUpdateMapMeta,
@@ -46,6 +50,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onUpdateEdge,
   onSwapEdge,
   onDeleteEdge,
+  onOpenSubProcess,
+  onCreateLinkedSubProcess,
   onFlushHistory,
 }) => {
   if (!selection) return null;
@@ -57,6 +63,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       <EdgeInspectorPanel
         map={map}
         edge={edge}
+        contained={contained}
         onClose={onClose}
         onUpdateEdge={onUpdateEdge}
         onSwapEdge={onSwapEdge}
@@ -68,7 +75,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
   if (selection.kind === 'nodes' && selection.nodeIds.length > 1) {
     return (
-      <aside className="fixed top-16 right-4 bottom-16 w-[330px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden">
+      <aside
+        className={
+          contained
+            ? 'relative w-[310px] shrink-0 h-full border-l border-[var(--plx-border)] bg-[var(--plx-surface)] flex flex-col overflow-hidden'
+            : 'fixed top-16 right-4 bottom-16 w-[330px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden'
+        }
+      >
         <div className="px-4 py-3 plx-header-strip flex items-center justify-between">
           <span className="tabular-nums-mono text-[10px] tracking-[0.16em] uppercase text-[var(--prism-primary)]">
             {selection.nodeIds.length} Shapes Selected
@@ -110,12 +123,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     return (
       <StageInspectorPanel
         map={map}
+        allMaps={allMaps}
         node={node}
+        contained={contained}
         onClose={onClose}
         onUpdateNode={onUpdateNode}
         onDuplicateNode={onDuplicateNode}
         onDeleteNode={onDeleteNode}
         onCreateEdge={onCreateEdge}
+        onOpenSubProcess={onOpenSubProcess}
+        onCreateLinkedSubProcess={onCreateLinkedSubProcess}
         onFlushHistory={onFlushHistory}
       />
     );
@@ -125,6 +142,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     <MapSpecInspectorPanel
       map={map}
       allMaps={allMaps}
+      contained={contained}
       onClose={onClose}
       onSelect={onSelect}
       onUpdateMapMeta={onUpdateMapMeta}

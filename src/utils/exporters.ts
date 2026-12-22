@@ -90,8 +90,8 @@ function laneTag(lane: NodeLane): string {
 /**
  * Generates a structured UK-English Markdown specification of the process graph.
  */
-export function buildProcessMapMarkdown(map: ProcessMap): string {
-  const analytics = analyseProcessMap(map);
+export function buildProcessMapMarkdown(map: ProcessMap, allMaps: ProcessMap[] = []): string {
+  const analytics = analyseProcessMap(map, allMaps);
   const sorted = [...map.nodes].sort((a, b) =>
     map.flowDirection === 'bottom-to-top' ? b.y - a.y : a.y - b.y
   );
@@ -130,6 +130,15 @@ export function buildProcessMapMarkdown(map: ProcessMap): string {
       `### ${node.stepCode || '•'} — [${laneTag(node.lane)} · ${node.shape.toUpperCase()}] ${node.title}${frictionBadge}`
     );
     lines.push('');
+    if (node.shape === 'subprocess') {
+      const sub = analytics.perNode.get(node.id)?.subProcess;
+      if (sub && !sub.isMissing && !sub.isCycle) {
+        const subLead = formatMinutes(sub.touchMinutes + sub.waitMinutes);
+        lines.push(
+          `- **Linked Sub-Process:** \`${sub.childMapCode}\` · ${sub.childMapTitle} (${sub.stepCount} ${sub.stepCount === 1 ? 'step' : 'steps'}, ${subLead}, ${sub.boundaryCrossings} ${sub.boundaryCrossings === 1 ? 'crossing' : 'crossings'})`
+        );
+      }
+    }
     if (node.owner) lines.push(`- **Owner:** ${node.owner}`);
     if (node.duration) lines.push(`- **Duration / SLA:** ${node.duration}`);
     if (node.systems.length > 0) {
@@ -182,8 +191,8 @@ export function buildProcessMapMarkdown(map: ProcessMap): string {
   return lines.join('\n');
 }
 
-export function exportMapAsMarkdown(map: ProcessMap): void {
-  const md = buildProcessMapMarkdown(map);
+export function exportMapAsMarkdown(map: ProcessMap, allMaps: ProcessMap[] = []): void {
+  const md = buildProcessMapMarkdown(map, allMaps);
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
   triggerDownload(blob, `${slugify(map.code ? `${map.code}-${map.title}` : map.title)}.md`);
 }
@@ -211,7 +220,8 @@ function normaliseShape(value: unknown): ShapeKind {
     value === 'action' ||
     value === 'touchpoint' ||
     value === 'decision' ||
-    value === 'document'
+    value === 'document' ||
+    value === 'subprocess'
   ) {
     return value;
   }
@@ -322,6 +332,14 @@ function sanitiseNode(raw: unknown, index: number): ProcessNode {
       typeof obj.originNodeId === 'string' && obj.originNodeId.trim()
         ? obj.originNodeId
         : undefined,
+    subProcessMapId:
+      typeof obj.subProcessMapId === 'string' && obj.subProcessMapId.trim()
+        ? obj.subProcessMapId
+        : undefined,
+    subProcessManualOverride:
+      typeof obj.subProcessManualOverride === 'boolean'
+        ? obj.subProcessManualOverride
+        : undefined,
     hasFriction: Boolean(obj.hasFriction),
     frictionSeverity: normaliseSeverity(obj.frictionSeverity),
     frictionNote: typeof obj.frictionNote === 'string' ? obj.frictionNote : '',
@@ -409,7 +427,8 @@ export function buildProcessMapSvg(
   themeId: string,
   frictionSpotlight: boolean,
   edgeRouting: EdgeRouting = 'orthogonal',
-  customThemes: ThemePreset[] = []
+  customThemes: ThemePreset[] = [],
+  allMaps: ProcessMap[] = []
 ): string {
   const theme = getThemeById(themeId, customThemes);
   const t = theme.tokens;
@@ -439,7 +458,7 @@ export function buildProcessMapSvg(
   const offsetY = headerH - minY;
   const spineSvgX = offsetX;
 
-  const analytics = analyseProcessMap(map);
+  const analytics = analyseProcessMap(map, allMaps);
   const surfaceFill = t['--m-shape-bg'] || (theme.mode === 'light' ? '#ffffff' : '#111827');
   const borderColor = t['--m-shape-outline'] || (theme.mode === 'light' ? '#cbd5e1' : '#334155');
   const frictionCount = map.nodes.filter((n) => n.hasFriction).length;
@@ -679,6 +698,32 @@ export function buildProcessMapSvg(
           `<text x="${x + 16}" y="${y + (h / 2) + (idx * 17)}" font-family="'Space Grotesk', sans-serif" font-size="14" font-weight="700" fill="${t['--plx-text']}">${escapeXml(line)}</text>`
         );
       });
+    } else if (node.shape === 'subprocess') {
+      const sub = analytics.perNode.get(node.id)?.subProcess;
+      const accentStripe =
+        node.hasFriction || (sub?.frictionCount ?? 0) > 0
+          ? t['--prism-danger']
+          : node.lane === 'external'
+            ? t['--prism-secondary']
+            : t['--prism-primary'];
+      parts.push(
+        `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="${surfaceFill}" stroke="${strokeColor}" stroke-width="2.25" />`,
+        `<rect x="${x + 3}" y="${y + 3}" width="${w - 6}" height="${h - 6}" rx="9" fill="none" stroke="${strokeColor}" stroke-opacity="0.55" stroke-width="1" />`,
+        `<rect x="${x}" y="${y + 4}" width="5" height="${h - 8}" rx="2" fill="${accentStripe}" />`
+      );
+      const subMeta = sub && !sub.isMissing && !sub.isCycle
+        ? `${sub.stepCount} STEPS · ${formatMinutes(sub.touchMinutes + sub.waitMinutes)}`
+        : 'SUB-PROCESS';
+      parts.push(
+        `<rect x="${x + w - 26}" y="${y + h - 22}" width="18" height="14" rx="3" fill="${t['--plx-surface']}" stroke="${t['--prism-primary']}" stroke-width="1.2" />`,
+        `<text x="${x + w - 17}" y="${y + h - 12}" text-anchor="middle" font-family="'JetBrains Mono', monospace" font-size="10" font-weight="700" fill="${t['--prism-primary']}">+</text>`,
+        `<text x="${x + 18}" y="${y + h - 14}" font-family="'JetBrains Mono', monospace" font-size="9.5" font-weight="600" fill="${t['--plx-text-muted']}">${escapeXml(subMeta)}</text>`
+      );
+      wrapLines(node.title, 26, 2).forEach((line, idx) => {
+        parts.push(
+          `<text x="${x + 18}" y="${y + 32 + idx * 17}" font-family="'Space Grotesk', sans-serif" font-size="15" font-weight="700" fill="${t['--plx-text']}">${escapeXml(line)}</text>`
+        );
+      });
     } else {
       // Crisp minimal-noise BPMN Task card
       const accentStripe = node.hasFriction ? t['--prism-danger'] : node.lane === 'external' ? t['--prism-secondary'] : t['--prism-primary'];
@@ -711,9 +756,10 @@ export function exportMapAsSvg(
   themeId: string,
   frictionSpotlight: boolean,
   edgeRouting: EdgeRouting = 'orthogonal',
-  customThemes: ThemePreset[] = []
+  customThemes: ThemePreset[] = [],
+  allMaps: ProcessMap[] = []
 ): void {
-  const svg = buildProcessMapSvg(map, themeId, frictionSpotlight, edgeRouting, customThemes);
+  const svg = buildProcessMapSvg(map, themeId, frictionSpotlight, edgeRouting, customThemes, allMaps);
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
   triggerDownload(blob, `${slugify(map.code ? `${map.code}-${map.title}` : map.title)}.svg`);
 }
@@ -723,9 +769,10 @@ export async function exportMapAsPng(
   themeId: string,
   frictionSpotlight: boolean,
   edgeRouting: EdgeRouting = 'orthogonal',
-  customThemes: ThemePreset[] = []
+  customThemes: ThemePreset[] = [],
+  allMaps: ProcessMap[] = []
 ): Promise<void> {
-  const svgString = buildProcessMapSvg(map, themeId, frictionSpotlight, edgeRouting, customThemes);
+  const svgString = buildProcessMapSvg(map, themeId, frictionSpotlight, edgeRouting, customThemes, allMaps);
   const widthMatch = svgString.match(/width="(\d+)"/);
   const heightMatch = svgString.match(/height="(\d+)"/);
   const width = widthMatch ? Number(widthMatch[1]) : 1120;
@@ -771,6 +818,7 @@ const EXEC_SHAPE_LABELS: Record<ShapeKind, string> = {
   touchpoint: 'Handshake',
   document: 'Data Object',
   action: 'Task',
+  subprocess: 'Sub-Process',
 };
 
 const EXEC_LANE_LABELS: Record<NodeLane, string> = {
@@ -792,22 +840,24 @@ export function buildExecutiveHtmlDocument(
   frictionSpotlight: boolean,
   edgeRouting: EdgeRouting = 'orthogonal',
   customThemes: ThemePreset[] = [],
-  baselineMap: ProcessMap | null = null
+  baselineMap: ProcessMap | null = null,
+  allMaps: ProcessMap[] = []
 ): string {
   const theme = getThemeById(themeId, customThemes);
   const t = theme.tokens;
   const lightTheme = getThemeById('swiss-grid-light', customThemes);
   const lt = lightTheme.tokens;
 
-  const analytics = analyseProcessMap(map);
+  const analytics = analyseProcessMap(map, allMaps);
   const scenarioDiff =
-    baselineMap && baselineMap.id !== map.id ? compareProcessMaps(baselineMap, map) : null;
+    baselineMap && baselineMap.id !== map.id ? compareProcessMaps(baselineMap, map, allMaps) : null;
   const primarySvg = buildProcessMapSvg(
     map,
     themeId,
     frictionSpotlight,
     edgeRouting,
-    customThemes
+    customThemes,
+    allMaps
   ).replace(/^<\?xml[^>]*>\s*/i, '');
   const lightSvg =
     theme.mode === 'light'
@@ -817,7 +867,8 @@ export function buildExecutiveHtmlDocument(
           'swiss-grid-light',
           frictionSpotlight,
           edgeRouting,
-          customThemes
+          customThemes,
+          allMaps
         ).replace(/^<\?xml[^>]*>\s*/i, '');
 
   const stagePayload = analytics.orderedNodes.map((node, index) => {
@@ -905,6 +956,100 @@ export function buildExecutiveHtmlDocument(
         </div>
       </section>`
       : '';
+
+  const seenSubMapIds = new Set<string>();
+  const resolvedSubProcesses = analytics.orderedNodes
+    .map((node) => {
+      if (node.shape !== 'subprocess') return null;
+      const sub = analytics.perNode.get(node.id)?.subProcess;
+      if (!sub || sub.isMissing || sub.isCycle) return null;
+      const childMap = allMaps.find((m) => m.id === sub.childMapId);
+      if (!childMap || seenSubMapIds.has(childMap.id)) return null;
+      seenSubMapIds.add(childMap.id);
+      return { node, sub, childMap };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const subProcessesAppendixHtml =
+    resolvedSubProcesses.length === 0
+      ? ''
+      : `<section id="panel-subprocesses" class="sub-appendix" aria-label="Nested Sub-Processes Appendix">
+      <div class="sub-appendix-header">
+        <div>
+          <span class="mono" style="font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:var(--primary);font-weight:700;">Nested Sub-Processes Appendix</span>
+          <h2 style="margin:2px 0 0;font-size:16px;">Linked Call Activities (${resolvedSubProcesses.length})</h2>
+        </div>
+        <span class="sub">Rolled-up sub-process telemetry &amp; child stage breakdown</span>
+      </div>
+      <div class="sub-appendix-grid">
+        ${resolvedSubProcesses
+          .map(({ sub, childMap }) => {
+            const footprintParts = [
+              sub.hasExternal ? 'EXT' : null,
+              sub.hasSpine ? 'SPN' : null,
+              sub.hasInternal ? 'INT' : null,
+            ].filter(Boolean);
+            const footprint = footprintParts.length > 0 ? footprintParts.join(' / ') : 'SPN';
+            const childLead = formatMinutes(sub.touchMinutes + sub.waitMinutes);
+            const childNodes = sub.childAnalytics?.orderedNodes ?? childMap.nodes;
+            const childRows = childNodes
+              .map((cn) => {
+                const cm = sub.childAnalytics?.perNode.get(cn.id);
+                const cTouch = formatMinutes(cm?.touchMinutes ?? 0);
+                const cWait = formatMinutes(cm?.waitMinutes ?? 0);
+                const cShape = EXEC_SHAPE_LABELS[cn.shape] ?? cn.shape;
+                const cLane = EXEC_LANE_LABELS[cn.lane] ?? cn.lane;
+                const cHealth = cn.hasFriction
+                  ? `<span class="badge badge-danger">${escapeXml(cn.frictionSeverity.toUpperCase())}</span>${cn.frictionNote ? `<div class="sub">${escapeXml(cn.frictionNote)}</div>` : ''}`
+                  : `<span class="badge badge-ok">Normal</span>`;
+                return `<tr>
+                  <td class="mono">${escapeXml(cn.stepCode || '•')}</td>
+                  <td><strong>${escapeXml(cn.title)}</strong><div class="sub">${escapeXml(cShape)}</div></td>
+                  <td>${escapeXml(cLane)}</td>
+                  <td>${escapeXml(cn.owner || 'Unassigned')}</td>
+                  <td class="mono num">${escapeXml(cTouch)}</td>
+                  <td class="mono num">${escapeXml(cWait)}</td>
+                  <td>${cHealth}</td>
+                </tr>`;
+              })
+              .join('\n');
+
+            return `<article class="sub-appendix-card" data-subprocess-appendix-id="${escapeXml(childMap.id)}">
+              <div class="sub-card-head">
+                <div>
+                  <span class="badge mono" style="border-color:var(--primary);color:var(--primary);">${escapeXml(sub.childMapCode)}</span>
+                  <strong style="margin-left:8px;font-size:14px;">${escapeXml(sub.childMapTitle)}</strong>
+                </div>
+                <div class="sub-card-stats mono">
+                  <span class="badge">${escapeXml(footprint)}</span>
+                  <span class="badge">${sub.stepCount} ${sub.stepCount === 1 ? 'step' : 'steps'}</span>
+                  <span class="badge">${escapeXml(childLead)}</span>
+                  <span class="badge">${sub.boundaryCrossings} ${sub.boundaryCrossings === 1 ? 'crossing' : 'crossings'}</span>
+                </div>
+              </div>
+              <div style="overflow-x:auto;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Step</th>
+                      <th>Child Stage</th>
+                      <th>Lane</th>
+                      <th>Owner</th>
+                      <th class="num">Touch</th>
+                      <th class="num">Wait</th>
+                      <th>Health</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${childRows}
+                  </tbody>
+                </table>
+              </div>
+            </article>`;
+          })
+          .join('\n')}
+      </div>
+    </section>`;
 
   const govStatus = map.reviewStatus ?? 'draft';
   const govBadgeHtml =
@@ -1128,6 +1273,46 @@ export function buildExecutiveHtmlDocument(
     .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
     .muted { color: var(--muted); }
     .hidden { display: none !important; }
+    .sub-appendix {
+      margin-top: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .sub-appendix-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+    .sub-appendix-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 14px 16px;
+    }
+    .sub-appendix-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--bg);
+    }
+    .sub-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+    .sub-card-stats { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; }
     @media print {
       html {
         --bg: #ffffff !important;
@@ -1247,6 +1432,7 @@ export function buildExecutiveHtmlDocument(
         </table>
       </div>
     </section>
+    ${subProcessesAppendixHtml}
   </main>
 
   <script id="meridian-pack-data" type="application/json">${safeJson}</script>
@@ -1457,7 +1643,8 @@ export function exportMapAsExecutiveHtml(
   frictionSpotlight: boolean,
   edgeRouting: EdgeRouting = 'orthogonal',
   customThemes: ThemePreset[] = [],
-  baselineMap: ProcessMap | null = null
+  baselineMap: ProcessMap | null = null,
+  allMaps: ProcessMap[] = []
 ): void {
   const html = buildExecutiveHtmlDocument(
     map,
@@ -1465,7 +1652,8 @@ export function exportMapAsExecutiveHtml(
     frictionSpotlight,
     edgeRouting,
     customThemes,
-    baselineMap
+    baselineMap,
+    allMaps
   );
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const baseName = slugify(map.code ? `${map.code}-${map.title}` : map.title);

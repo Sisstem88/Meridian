@@ -882,6 +882,55 @@ export function buildDefaultSlashLine(start: { x: number; y: number; side: PortS
   return { x1: cx - 5, y1: cy + 5, x2: cx + 5, y2: cy - 5 };
 }
 
+export interface ZoomToFitResult {
+  zoom: number;
+  pan: { x: number; y: number };
+}
+
+/**
+ * Computes zoom percentage and pan offset for "Zoom to Fit" while keeping the
+ * Meridian balance line (x = 0) horizontally centred in the viewport.
+ */
+export function computeZoomToFit(
+  boundsMap: Map<string, VisualBounds>,
+  viewportWidth: number,
+  viewportHeight: number
+): ZoomToFitResult {
+  if (boundsMap.size === 0) {
+    return { zoom: 85, pan: { x: 0, y: 64 } };
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  boundsMap.forEach((b) => {
+    if (b.left < minX) minX = b.left;
+    if (b.left + b.width > maxX) maxX = b.left + b.width;
+    if (b.top < minY) minY = b.top;
+    if (b.top + b.height > maxY) maxY = b.top + b.height;
+  });
+
+  // Measure horizontal extent symmetrically from x = 0 so both External and
+  // Internal shapes fit while the Meridian remains dead-centre (pan.x = 0).
+  const maxHalfExtentX = Math.max(0, -minX, maxX);
+  const contentW = Math.max(500, maxHalfExtentX * 2 + 96);
+  const contentH = Math.max(420, maxY - minY + 56);
+  const fitScale = Math.min(
+    1.0,
+    Math.max(0.45, Math.min(viewportWidth / contentW, (viewportHeight - 44) / contentH))
+  );
+  const zoom = Math.round((fitScale * 100) / 5) * 5;
+
+  return {
+    zoom,
+    pan: {
+      x: 0,
+      y: 28 - minY * (zoom / 100),
+    },
+  };
+}
+
 /**
  * Computes generous SVG & territory world bounds covering every node plus padding,
  * preventing spine truncation or Chromium SVG culling on long multi-stage workflows.

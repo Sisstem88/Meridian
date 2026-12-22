@@ -13,11 +13,13 @@ import {
   SelectionTarget,
 } from '../types/process';
 import { NodeDiffStatus } from '../utils/diff';
+import { analyseProcessMap } from '../utils/analytics';
 import {
   SnapGuide,
   VisualBounds,
   computeMagneticSnap,
   computeWorldBounds,
+  computeZoomToFit,
   getNodeVisualBounds,
   getPortAnchor,
   getVerticalRange,
@@ -31,6 +33,7 @@ import { useCanvasKeyboard } from './canvas/useCanvasKeyboard';
 
 interface SpineCanvasProps {
   map: ProcessMap;
+  allMaps?: ProcessMap[];
   viewState: MeridianViewState;
   themeMode?: 'dark' | 'light';
   selection: SelectionTarget;
@@ -42,7 +45,11 @@ interface SpineCanvasProps {
   onPanChange?: (next: { x: number; y: number }) => void;
   diffStatusByNodeId?: Map<string, NodeDiffStatus>;
   hideZoomBar?: boolean;
+  keyboardDisabled?: boolean;
+  inspectorOpen?: boolean;
   onStorySelectNode?: (nodeId: string) => void;
+  onOpenSubProcess?: (nodeId: string) => void;
+  onInspectNode?: (nodeId: string) => void;
   onSelect: (target: SelectionTarget) => void;
   onUpdateNodesTransform: (
     updates: { id: string; x: number; y: number; lane?: NodeLane }[],
@@ -97,6 +104,7 @@ function getNearestPortOnBounds(
 
 export const SpineCanvas: React.FC<SpineCanvasProps> = ({
   map,
+  allMaps = [],
   viewState,
   themeMode = 'dark',
   selection,
@@ -108,7 +116,11 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
   onPanChange,
   diffStatusByNodeId,
   hideZoomBar = false,
+  keyboardDisabled = false,
+  inspectorOpen,
   onStorySelectNode,
+  onOpenSubProcess,
+  onInspectNode,
   onSelect,
   onUpdateNodesTransform,
   onCreateEdge,
@@ -178,6 +190,16 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
   storyModeRef.current = storyMode;
   const zoomPercentRef = useRef(viewState.zoom);
   zoomPercentRef.current = viewState.zoom;
+  const keyboardDisabledRef = useRef(keyboardDisabled);
+  keyboardDisabledRef.current = keyboardDisabled;
+  const onUpdateNodesTransformRef = useRef(onUpdateNodesTransform);
+  onUpdateNodesTransformRef.current = onUpdateNodesTransform;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const onCreateEdgeRef = useRef(onCreateEdge);
+  onCreateEdgeRef.current = onCreateEdge;
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
 
   const setConnectingSync = (
     next: ConnectingDraft | null | ((prev: ConnectingDraft | null) => ConnectingDraft | null)
@@ -220,6 +242,16 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
     );
   }, [map.nodes, map.flowDirection, verticalRange]);
 
+  const hasSubProcessNodes = useMemo(
+    () => map.nodes.some((n) => n.shape === 'subprocess'),
+    [map.nodes]
+  );
+
+  const subProcessSummaries = useMemo(() => {
+    if (!hasSubProcessNodes) return null;
+    return analyseProcessMap(map, allMaps).perNode;
+  }, [hasSubProcessNodes, map, allMaps]);
+
   const worldBounds = useMemo(() => computeWorldBounds(boundsMap), [boundsMap]);
 
   const boundsMapRef = useRef(boundsMap);
@@ -250,7 +282,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
     const scale = zoomScaleRef.current;
     updatePan({
       x: Math.round(-b.centerX * scale),
-      y: Math.round(rect.height * 0.34 - b.centerY * scale),
+      y: Math.round(rect.height * 0.44 - b.centerY * scale),
     });
   }, [storyMode, storyActiveNodeId]);
 
@@ -283,38 +315,16 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
 
   const zoomToFit = () => {
     const el = containerRef.current;
-    if (!el || map.nodes.length === 0) {
+    if (!el || boundsMap.size === 0) {
       updatePan({ x: 0, y: 64 });
       onZoomChange(85);
       return;
     }
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    boundsMap.forEach((b) => {
-      if (b.left < minX) minX = b.left;
-      if (b.left + b.width > maxX) maxX = b.left + b.width;
-      if (b.top < minY) minY = b.top;
-      if (b.top + b.height > maxY) maxY = b.top + b.height;
-    });
-
-    const contentW = Math.max(500, maxX - minX + 96);
-    const contentH = Math.max(420, maxY - minY + 56);
     const rect = el.getBoundingClientRect();
-    const fitScale = Math.min(
-      1.0,
-      Math.max(0.45, Math.min(rect.width / contentW, (rect.height - 44) / contentH))
-    );
-    const snappedZoom = Math.round((fitScale * 100) / 5) * 5;
-    const centerWorldX = (minX + maxX) / 2;
-
-    onZoomChange(snappedZoom);
-    updatePan({
-      x: -centerWorldX * (snappedZoom / 100),
-      y: 28 - minY * (snappedZoom / 100),
-    });
+    const { zoom, pan: nextPan } = computeZoomToFit(boundsMap, rect.width, rect.height);
+    onZoomChange(zoom);
+    updatePan(nextPan);
   };
 
   useEffect(() => {
@@ -327,6 +337,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
   zoomToFitRef.current = zoomToFit;
 
   useCanvasKeyboard({
+    disabledRef: keyboardDisabledRef,
     readOnlyRef,
     storyModeRef,
     mapRef,
@@ -427,7 +438,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
     if (!activeConn || activeConn.sourceId === targetId) return;
 
     const targetPort = getVisualPortSide(visualSide, mapRef.current.flowDirection);
-    onCreateEdge(activeConn.sourceId, activeConn.sourcePort, targetId, targetPort);
+    onCreateEdgeRef.current(activeConn.sourceId, activeConn.sourcePort, targetId, targetPort);
   };
 
   const handlePointerDownNode = (e: React.PointerEvent<HTMLDivElement>, nodeId: string) => {
@@ -569,7 +580,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
             lane: nextLane,
           };
         });
-        onUpdateNodesTransform(updates, false);
+        onUpdateNodesTransformRef.current(updates, false);
       }
     };
 
@@ -589,7 +600,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
             if (intersects) hitIds.push(id);
           });
           if (hitIds.length > 0) {
-            onSelect({ kind: 'nodes', nodeIds: hitIds });
+            onSelectRef.current({ kind: 'nodes', nodeIds: hitIds });
           }
         }
         setMarqueeSync(null);
@@ -618,7 +629,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
           return init ? u.x !== init.x || u.y !== init.y || u.lane !== init.lane : false;
         });
         if (moved) {
-          onUpdateNodesTransform(finalUpdates, true, baseline);
+          onUpdateNodesTransformRef.current(finalUpdates, true, baseline);
         }
         setDragStateSync(null);
         setGuides([]);
@@ -667,7 +678,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
     }
   };
 
-  const hasInspectorOpen = !storyMode && !readOnly && selection !== null;
+  const hasInspectorOpen = !storyMode && !readOnly && (inspectorOpen ?? selection !== null);
 
   return (
     <div
@@ -733,6 +744,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
 
       {/* World Coordinate Stage */}
       <div
+        data-testid="meridian-stage"
         className={`absolute top-0 left-1/2 origin-top-left ${storyMode && !isPanning ? 'transition-transform duration-300 ease-out' : ''
           }`}
         style={{
@@ -867,6 +879,9 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
               isStoryDimmed={storyMode && Boolean(storyActiveNodeId) && storyActiveNodeId !== node.id}
               spotlightMetricText={spotlightMetrics?.get(node.id) ?? null}
               diffStatus={diffStatusByNodeId?.get(node.id) ?? null}
+              subProcessSummary={subProcessSummaries?.get(node.id)?.subProcess}
+              onOpenSubProcess={onOpenSubProcess}
+              onInspectNode={onInspectNode}
               onPointerDownNode={handlePointerDownNode}
               onPointerUpNode={handlePointerUpNode}
               onStartConnect={handleStartConnect}

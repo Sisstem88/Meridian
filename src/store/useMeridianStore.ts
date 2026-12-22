@@ -44,6 +44,7 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
   const [viewState, setViewState] = useState<MeridianViewState>(() => loadViewStateSync());
   const [customThemes, setCustomThemes] = useState<ThemePreset[]>(() => loadCustomThemesSync());
   const [historyByMapId, setHistoryByMapId] = useState<Record<string, MapHistoryStacks>>({});
+  const [isSyncBridgeActive, setIsSyncBridgeActive] = useState(false);
 
   const mapsRef = useRef(maps);
   mapsRef.current = maps;
@@ -125,7 +126,11 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
       try {
         const res = await fetch(endpoint);
         if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) return;
-        syncBridgeActiveRef.current = true;
+        if (cancelled) return;
+        if (!syncBridgeActiveRef.current) {
+          syncBridgeActiveRef.current = true;
+          setIsSyncBridgeActive(true);
+        }
         const data = (await res.json()) as {
           exists?: boolean;
           updatedAt?: string;
@@ -296,8 +301,9 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
     []
   );
 
-  const mutateActiveMap = useCallback(
+  const mutateMapById = useCallback(
     (
+      targetMapId: string,
       updater: (current: ProcessMap) => ProcessMap,
       options: boolean | MutateMapOptions = true
     ) => {
@@ -306,17 +312,17 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
         typeof options === 'boolean' ? { recordHistory: options } : options;
       const recordHistory = resolved.recordHistory ?? true;
 
-      const currentActive =
-        mapsRef.current.find((m) => m.id === activeMap.id) ?? mapsRef.current[0];
+      const targetMap = mapsRef.current.find((m) => m.id === targetMapId);
+      if (!targetMap) return;
 
-      if (recordHistory && currentActive) {
-        pushSnapshot(currentActive.id, currentActive, resolved.coalesceKey);
-      } else if (!recordHistory && resolved.coalesceKey === undefined) {
+      if (recordHistory) {
+        pushSnapshot(targetMap.id, targetMap, resolved.coalesceKey);
+      } else if (resolved.coalesceKey === undefined) {
         coalesceRef.current = null;
       }
 
       const nextMaps = mapsRef.current.map((m) =>
-        m.id === activeMap.id
+        m.id === targetMap.id
           ? {
               ...updater(m),
               updatedAt: new Date().toISOString(),
@@ -326,21 +332,31 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
       mapsRef.current = nextMaps;
       setMaps(nextMaps);
     },
-    [activeMap.id, pushSnapshot]
+    [pushSnapshot]
   );
 
-  const undo = useCallback(() => {
+  const mutateActiveMap = useCallback(
+    (
+      updater: (current: ProcessMap) => ProcessMap,
+      options: boolean | MutateMapOptions = true
+    ) => {
+      mutateMapById(activeMap.id, updater, options);
+    },
+    [activeMap.id, mutateMapById]
+  );
+
+  const undoForMap = useCallback((targetMapId: string) => {
     coalesceRef.current = null;
-    const entry = historyRef.current[activeMap.id];
+    const entry = historyRef.current[targetMapId];
     if (!entry || entry.undo.length === 0) return false;
     const previous = entry.undo[entry.undo.length - 1];
-    const currentSnapshot =
-      mapsRef.current.find((m) => m.id === activeMap.id) ?? activeMap;
+    const currentSnapshot = mapsRef.current.find((m) => m.id === targetMapId);
+    if (!currentSnapshot) return false;
 
     hasLocalMapMutationRef.current = true;
     const nextHistory: Record<string, MapHistoryStacks> = {
       ...historyRef.current,
-      [activeMap.id]: {
+      [targetMapId]: {
         undo: entry.undo.slice(0, -1),
         redo: [...entry.redo.slice(-(UNDO_STACK_LIMIT - 1)), currentSnapshot],
       },
@@ -353,20 +369,20 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
     setMaps(nextMaps);
     onNoticeRef.current?.('Undid last change');
     return true;
-  }, [activeMap]);
+  }, []);
 
-  const redo = useCallback(() => {
+  const redoForMap = useCallback((targetMapId: string) => {
     coalesceRef.current = null;
-    const entry = historyRef.current[activeMap.id];
+    const entry = historyRef.current[targetMapId];
     if (!entry || entry.redo.length === 0) return false;
     const next = entry.redo[entry.redo.length - 1];
-    const currentSnapshot =
-      mapsRef.current.find((m) => m.id === activeMap.id) ?? activeMap;
+    const currentSnapshot = mapsRef.current.find((m) => m.id === targetMapId);
+    if (!currentSnapshot) return false;
 
     hasLocalMapMutationRef.current = true;
     const nextHistory: Record<string, MapHistoryStacks> = {
       ...historyRef.current,
-      [activeMap.id]: {
+      [targetMapId]: {
         undo: [...entry.undo.slice(-(UNDO_STACK_LIMIT - 1)), currentSnapshot],
         redo: entry.redo.slice(0, -1),
       },
@@ -379,7 +395,10 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
     setMaps(nextMaps);
     onNoticeRef.current?.('Redid change');
     return true;
-  }, [activeMap]);
+  }, []);
+
+  const undo = useCallback(() => undoForMap(activeMap.id), [activeMap.id, undoForMap]);
+  const redo = useCallback(() => redoForMap(activeMap.id), [activeMap.id, redoForMap]);
 
   const selectMap = useCallback((mapId: string) => {
     coalesceRef.current = null;
@@ -389,7 +408,9 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
   const addMaps = useCallback((newMaps: ProcessMap[], activateId?: string) => {
     coalesceRef.current = null;
     hasLocalMapMutationRef.current = true;
-    setMaps((prev) => [...newMaps, ...prev]);
+    const nextMaps = [...newMaps, ...mapsRef.current];
+    mapsRef.current = nextMaps;
+    setMaps(nextMaps);
     if (activateId) {
       setActiveMapId(activateId);
     }
@@ -422,6 +443,7 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
   const resetToSampleMaps = useCallback(() => {
     coalesceRef.current = null;
     hasLocalMapMutationRef.current = true;
+    mapsRef.current = SAMPLE_MAPS;
     setMaps(SAMPLE_MAPS);
     setActiveMapId(SAMPLE_MAPS[0].id);
     setHistoryByMapId({});
@@ -437,9 +459,13 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
     setCustomThemes,
     canUndo,
     canRedo,
+    isSyncBridgeActive,
+    mutateMapById,
     mutateActiveMap,
     pushSnapshot,
     flushHistoryCoalescing,
+    undoForMap,
+    redoForMap,
     undo,
     redo,
     selectMap,

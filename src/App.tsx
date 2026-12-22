@@ -1,14 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CompareStudioView } from './components/CompareStudioView';
-import { CsvCalibrationModal } from './components/CsvCalibrationModal';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { FlowAuditView } from './components/FlowAuditView';
-import { FrictionHooksModal } from './components/FrictionHooksModal';
 import { Header } from './components/Header';
 import { MapDrawer } from './components/MapDrawer';
 import { NodeInspector } from './components/NodeInspector';
 import { SpineCanvas } from './components/SpineCanvas';
 import { StoryModeOverlay } from './components/StoryModeOverlay';
-import { ThemeStudioModal } from './components/ThemeStudioModal';
+import { SubProcessModal } from './components/SubProcessModal';
 import { getThemeById } from './store/themes';
 import { useMeridianStore } from './store/useMeridianStore';
 import {
@@ -36,6 +33,11 @@ import {
   inferLaneFromX,
   tidyNodesToSpine,
 } from './utils/geometry';
+import { buildOfflineMcpConfigSnippet } from './utils/mcpConfig';
+import {
+  SUBPROCESS_NODE_DIMENSIONS,
+  createStarterSubProcessMap,
+} from './utils/subprocess';
 import {
   exportMapAsBpmnXml,
   exportMapAsMermaid,
@@ -43,6 +45,19 @@ import {
   parseMermaidFlowchart,
   parseVsdxArrayBuffer,
 } from './utils/interchange';
+
+const CompareStudioView = React.lazy(() =>
+  import('./components/CompareStudioView').then((m) => ({ default: m.CompareStudioView }))
+);
+const CsvCalibrationModal = React.lazy(() =>
+  import('./components/CsvCalibrationModal').then((m) => ({ default: m.CsvCalibrationModal }))
+);
+const FrictionHooksModal = React.lazy(() =>
+  import('./components/FrictionHooksModal').then((m) => ({ default: m.FrictionHooksModal }))
+);
+const ThemeStudioModal = React.lazy(() =>
+  import('./components/ThemeStudioModal').then((m) => ({ default: m.ThemeStudioModal }))
+);
 
 const COALESCE_NODE_TEXT_FIELDS = new Set([
   'stepCode',
@@ -72,6 +87,7 @@ function createUid(prefix: string): string {
 
 export const App: React.FC = () => {
   const [selection, setSelectionState] = useState<SelectionTarget>(null);
+  const [isInspectorOpen, setIsInspectorOpen] = useState(false);
   const [isVaultOpen, setIsVaultOpen] = useState(false);
   const [isThemeStudioOpen, setIsThemeStudioOpen] = useState(false);
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
@@ -80,6 +96,11 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
   const [storyNodeId, setStoryNodeId] = useState<string | null>(null);
   const [storyBottlenecksOnly, setStoryBottlenecksOnly] = useState(false);
+  const [drillStack, setDrillStack] = useState<string[]>([]);
+  const [floatingSubModal, setFloatingSubModal] = useState<{
+    parentMapId: string;
+    nodeId: string;
+  } | null>(null);
 
   const toastTimerRef = React.useRef<number | null>(null);
 
@@ -102,9 +123,15 @@ export const App: React.FC = () => {
     setViewState,
     customThemes,
     setCustomThemes,
+    canUndo,
+    canRedo,
+    isSyncBridgeActive,
+    mutateMapById,
     mutateActiveMap,
     pushSnapshot,
     flushHistoryCoalescing,
+    undoForMap,
+    redoForMap,
     undo: handleUndo,
     redo: handleRedo,
     selectMap,
@@ -117,9 +144,16 @@ export const App: React.FC = () => {
   });
 
   const setSelection = useCallback(
-    (next: SelectionTarget) => {
+    (next: SelectionTarget, openInspector?: boolean) => {
       flushHistoryCoalescing();
       setSelectionState(next);
+      if (next === null) {
+        setIsInspectorOpen(false);
+      } else if (openInspector !== undefined) {
+        setIsInspectorOpen(openInspector);
+      } else if (next.kind === 'map' || next.kind === 'edge') {
+        setIsInspectorOpen(true);
+      }
     },
     [flushHistoryCoalescing]
   );
@@ -134,7 +168,7 @@ export const App: React.FC = () => {
 
   const isMapApproved = (activeMap.reviewStatus ?? 'draft') === 'approved';
 
-  const mapAnalytics = useMemo(() => analyseProcessMap(activeMap), [activeMap]);
+  const mapAnalytics = useMemo(() => analyseProcessMap(activeMap, maps), [activeMap, maps]);
 
   const spotlightMetrics = useMemo(() => {
     const metrics = new Map<string, string>();
@@ -173,8 +207,91 @@ export const App: React.FC = () => {
   }, [viewState.themeId, customThemes]);
 
   const handleSelectMap = (mapId: string) => {
+    setDrillStack([]);
+    setFloatingSubModal(null);
     selectMap(mapId);
     setSelection(null);
+  };
+
+  const drillBreadcrumbs = useMemo(
+    () =>
+      drillStack
+        .map((id) => maps.find((m) => m.id === id))
+        .filter((m): m is ProcessMap => Boolean(m))
+        .map((m) => ({ id: m.id, code: m.code, title: m.title })),
+    [drillStack, maps]
+  );
+
+  const handleDrillIntoMap = (childMapId: string, sourceParentId?: string) => {
+    const child = maps.find((m) => m.id === childMapId);
+    if (!child) return;
+    const baseParentId = sourceParentId ?? activeMap.id;
+    setFloatingSubModal(null);
+    setDrillStack((prev) => {
+      const idx = prev.indexOf(childMapId);
+      if (idx >= 0) return prev.slice(0, idx);
+      return prev[prev.length - 1] === baseParentId ? prev : [...prev, baseParentId];
+    });
+    selectMap(childMapId);
+    setSelection(null);
+  };
+
+  const handleNavigateBreadcrumb = (targetMapId: string) => {
+    setFloatingSubModal(null);
+    setDrillStack((prev) => {
+      const idx = prev.indexOf(targetMapId);
+      return idx >= 0 ? prev.slice(0, idx) : [];
+    });
+    selectMap(targetMapId);
+    setSelection(null);
+  };
+
+  const handleOpenSubProcessNode = (parentMapId: string, nodeId: string) => {
+    const parent = maps.find((m) => m.id === parentMapId);
+    const node = parent?.nodes.find((n) => n.id === nodeId);
+    if (!parent || !node || node.shape !== 'subprocess') return;
+
+    if (!node.subProcessMapId || !maps.some((m) => m.id === node.subProcessMapId)) {
+      const starter = createStarterSubProcessMap(parent, maps, node.title || 'Nested Sub-Process');
+      addMaps([starter]);
+      mutateMapById(parent.id, (current) => ({
+        ...current,
+        nodes: current.nodes.map((n) =>
+          n.id === nodeId ? { ...n, subProcessMapId: starter.id } : n
+        ),
+      }));
+    }
+    setFloatingSubModal({ parentMapId: parent.id, nodeId });
+  };
+
+  const handleCreateLinkedSubProcessForMap = (targetMapId: string, nodeId: string) => {
+    const targetMap = maps.find((m) => m.id === targetMapId);
+    const node = targetMap?.nodes.find((n) => n.id === nodeId);
+    if (!targetMap || !node) return;
+    const starter = createStarterSubProcessMap(
+      targetMap,
+      maps,
+      node.title && node.title !== 'New Task Stage' ? node.title : 'Nested Sub-Process'
+    );
+    addMaps([starter]);
+    mutateMapById(targetMap.id, (current) => ({
+      ...current,
+      nodes: current.nodes.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              shape: 'subprocess',
+              ...SUBPROCESS_NODE_DIMENSIONS,
+              subProcessMapId: starter.id,
+            }
+          : n
+      ),
+    }));
+    showToast(`Linked ${starter.code} to ${node.title}`);
+  };
+
+  const handleCreateLinkedSubProcessForNode = (nodeId: string) => {
+    handleCreateLinkedSubProcessForMap(activeMap.id, nodeId);
   };
 
   const handleCreateMap = () => {
@@ -358,17 +475,19 @@ export const App: React.FC = () => {
     showToast('Sample workflows restored');
   };
 
-  const handleAddShape = (shape: ShapeKind) => {
-    if (isMapApproved) {
+  const handleAddShapeToMap = (targetMapId: string, shape: ShapeKind) => {
+    const targetMap = maps.find((m) => m.id === targetMapId);
+    if (!targetMap) return;
+    if ((targetMap.reviewStatus ?? 'draft') === 'approved') {
       showToast('Workflow is Approved — click "Re-open as Draft" to edit shapes', true);
       return;
     }
-    const stepNum = String(activeMap.nodes.length + 1).padStart(2, '0');
+    const stepNum = String(targetMap.nodes.length + 1).padStart(2, '0');
     const lane: NodeLane =
       shape === 'terminal' || shape === 'touchpoint' || shape === 'decision'
         ? 'spine'
-        : activeMap.nodes.filter((n) => n.lane === 'internal').length <=
-          activeMap.nodes.filter((n) => n.lane === 'external').length
+        : targetMap.nodes.filter((n) => n.lane === 'internal').length <=
+          targetMap.nodes.filter((n) => n.lane === 'external').length
           ? 'internal'
           : 'external';
 
@@ -381,17 +500,32 @@ export const App: React.FC = () => {
             ? { width: 224, height: 66 }
             : shape === 'touchpoint'
               ? { width: 304, height: 74 }
-              : { width: 296, height: 76 };
+              : shape === 'subprocess'
+                ? SUBPROCESS_NODE_DIMENSIONS
+                : { width: 296, height: 76 };
 
     const selectedAnchorId =
-      selection?.kind === 'nodes' && selection.nodeIds.length === 1
+      targetMapId === activeMap.id &&
+      selection?.kind === 'nodes' &&
+      selection.nodeIds.length === 1
         ? selection.nodeIds[0]
         : null;
     const anchorNode = selectedAnchorId
-      ? activeMap.nodes.find((n) => n.id === selectedAnchorId)
-      : [...activeMap.nodes].sort((a, b) => a.y - b.y).slice(-1)[0];
+      ? targetMap.nodes.find((n) => n.id === selectedAnchorId)
+      : [...targetMap.nodes].sort((a, b) => a.y - b.y).slice(-1)[0];
 
     const newY = anchorNode ? anchorNode.y + anchorNode.height + 36 : 120;
+    let linkedSubMapId: string | undefined;
+    if (shape === 'subprocess') {
+      const starter = createStarterSubProcessMap(
+        targetMap,
+        maps,
+        `Sub-Process ${stepNum}`
+      );
+      linkedSubMapId = starter.id;
+      addMaps([starter]);
+    }
+
     const newNode: ProcessNode = {
       id: createUid('n'),
       shape,
@@ -400,6 +534,7 @@ export const App: React.FC = () => {
         : {}),
       ...(shape === 'decision' ? { gatewayKind: 'xor' as const } : {}),
       ...(shape === 'action' || shape === 'touchpoint' ? { taskKind: 'manual' as const } : {}),
+      ...(linkedSubMapId ? { subProcessMapId: linkedSubMapId } : {}),
       lane,
       x: lane === 'external' ? -285 : lane === 'internal' ? 285 : 0,
       y: newY,
@@ -414,38 +549,31 @@ export const App: React.FC = () => {
               ? 'Data Artefact'
               : shape === 'terminal'
                 ? 'Event Trigger'
-                : 'New Task Stage',
+                : shape === 'subprocess'
+                  ? `Sub-Process ${stepNum}`
+                  : 'New Task Stage',
       description: '',
       owner: lane === 'external' ? 'External Party' : 'Internal Owner',
       systems: [],
-      duration: '30 mins',
+      duration: shape === 'subprocess' ? '' : '30 mins',
       hasFriction: false,
       frictionSeverity: 'moderate',
       frictionNote: '',
     };
 
-    mutateActiveMap((current) => {
-      const nextEdges = [...current.edges];
-      if (anchorNode) {
-        nextEdges.push({
-          id: createUid('e'),
-          sourceId: anchorNode.id,
-          sourcePort: 'bottom',
-          targetId: newNode.id,
-          targetPort: 'top',
-          portMode: 'auto',
-          label: '',
-          style: inferDefaultEdgeStyle(anchorNode, newNode),
-        });
-      }
-      return {
-        ...current,
-        nodes: [...current.nodes, newNode],
-        edges: nextEdges,
-      };
-    });
-    setViewState((prev) => ({ ...prev, workspaceTab: 'spine' }));
-    setSelection({ kind: 'nodes', nodeIds: [newNode.id] });
+    mutateMapById(targetMapId, (current) => ({
+      ...current,
+      nodes: [...current.nodes, newNode],
+    }));
+
+    if (targetMapId === activeMap.id) {
+      setViewState((prev) => ({ ...prev, workspaceTab: 'spine' }));
+      setSelection({ kind: 'nodes', nodeIds: [newNode.id] });
+    }
+  };
+
+  const handleAddShape = (shape: ShapeKind) => {
+    handleAddShapeToMap(activeMap.id, shape);
   };
 
   /**
@@ -523,36 +651,47 @@ export const App: React.FC = () => {
     showToast('Stage inserted into flow');
   };
 
-  const handleUpdateNodesTransform = (
+  const handleUpdateNodesTransformForMap = (
+    targetMapId: string,
     updates: { id: string; x: number; y: number; lane?: NodeLane }[],
     recordHistory = false,
     historyBaseline?: { id: string; x: number; y: number; lane: NodeLane }[]
   ) => {
     const updateMap = new Map(updates.map((u) => [u.id, u]));
-    if (recordHistory) {
+    const targetMap = maps.find((m) => m.id === targetMapId);
+    if (recordHistory && targetMap) {
       const snapshot: ProcessMap = {
-        ...activeMap,
-        nodes: buildPreDragNodesSnapshot(activeMap.nodes, historyBaseline ?? []),
+        ...targetMap,
+        nodes: buildPreDragNodesSnapshot(targetMap.nodes, historyBaseline ?? []),
       };
-      pushSnapshot(activeMap.id, snapshot);
+      pushSnapshot(targetMap.id, snapshot);
     }
-    mutateActiveMap(
+    mutateMapById(
+      targetMapId,
       (current) => ({
         ...current,
         nodes: current.nodes.map((n) => {
           const nextPos = updateMap.get(n.id);
           return nextPos
             ? {
-              ...n,
-              x: nextPos.x,
-              y: nextPos.y,
-              lane: nextPos.lane ?? n.lane,
-            }
+                ...n,
+                x: nextPos.x,
+                y: nextPos.y,
+                lane: nextPos.lane ?? n.lane,
+              }
             : n;
         }),
       }),
       false
     );
+  };
+
+  const handleUpdateNodesTransform = (
+    updates: { id: string; x: number; y: number; lane?: NodeLane }[],
+    recordHistory = false,
+    historyBaseline?: { id: string; x: number; y: number; lane: NodeLane }[]
+  ) => {
+    handleUpdateNodesTransformForMap(activeMap.id, updates, recordHistory, historyBaseline);
   };
 
   const inferDefaultEdgeStyle = (
@@ -695,7 +834,8 @@ export const App: React.FC = () => {
         viewState.themeId,
         viewState.frictionSpotlight,
         viewState.edgeRouting,
-        customThemes
+        customThemes,
+        maps
       );
       showToast('PNG diagram exported');
     } catch (err) {
@@ -715,6 +855,13 @@ export const App: React.FC = () => {
         viewState={viewState}
         frictionCount={frictionCount}
         isExportingPng={isExportingPng}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        isSyncBridgeActive={isSyncBridgeActive}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        drillBreadcrumbs={drillBreadcrumbs}
+        onNavigateBreadcrumb={handleNavigateBreadcrumb}
         onOpenVault={() => setIsVaultOpen((p) => !p)}
         onSetWorkspaceTab={(workspaceTab) =>
           setViewState((prev) => ({ ...prev, workspaceTab }))
@@ -752,7 +899,8 @@ export const App: React.FC = () => {
             viewState.frictionSpotlight,
             viewState.edgeRouting,
             customThemes,
-            baselineMap
+            baselineMap,
+            maps
           );
           showToast('Executive HTML pack exported');
         }}
@@ -763,20 +911,21 @@ export const App: React.FC = () => {
             viewState.themeId,
             viewState.frictionSpotlight,
             viewState.edgeRouting,
-            customThemes
+            customThemes,
+            maps
           );
           showToast('SVG blueprint exported');
         }}
         onExportMermaid={() => {
-          exportMapAsMermaid(activeMap);
+          exportMapAsMermaid(activeMap, maps);
           showToast('Mermaid flowchart exported');
         }}
         onExportBpmn={() => {
-          exportMapAsBpmnXml(activeMap);
+          exportMapAsBpmnXml(activeMap, maps);
           showToast('BPMN 2.0 XML exported');
         }}
         onExportMarkdown={() => {
-          exportMapAsMarkdown(activeMap);
+          exportMapAsMarkdown(activeMap, maps);
           showToast('Markdown specification exported');
         }}
         onExportJsonMap={() => {
@@ -790,21 +939,7 @@ export const App: React.FC = () => {
         onImportWorkflowFile={handleImportWorkflowFile}
         onOpenCsvCalibration={() => setIsCsvModalOpen(true)}
         onCopyMcpConfig={() => {
-          const snippet = JSON.stringify(
-            {
-              mcpServers: {
-                meridian: {
-                  command: 'node',
-                  args: [
-                    '/home/james/Projects/Meridian/dist-mcp/meridian-mcp.mjs',
-                    '--workspace=/home/james/Projects/Meridian/meridian-workspace.json',
-                  ],
-                },
-              },
-            },
-            null,
-            2
-          );
+          const snippet = buildOfflineMcpConfigSnippet();
           if (navigator.clipboard?.writeText) {
             navigator.clipboard.writeText(snippet).catch(() => {});
           }
@@ -814,63 +949,73 @@ export const App: React.FC = () => {
 
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {viewState.workspaceTab === 'compare' ? (
-          <CompareStudioView
-            activeMap={activeMap}
-            maps={maps}
-            viewState={viewState}
-            themeMode={getThemeById(viewState.themeId, customThemes).mode}
-            selection={selection}
-            spotlightMetrics={spotlightMetrics}
-            onSelect={setSelection}
-            onCreateToBeVariant={handleCreateToBeVariant}
-            onLinkBaselineMap={(baselineMapId) =>
-              mutateActiveMap((current) => ({ ...current, baselineMapId }))
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs tabular-nums-mono text-[var(--plx-text-muted)]">
+                Loading As-Is / To-Be Studio…
+              </div>
             }
-            onUpdateNodesTransform={handleUpdateNodesTransform}
-            onCreateEdge={handleCreateEdge}
-            onInsertIntoEdge={handleInsertIntoEdge}
-            onRenameNode={(nodeId, title) =>
-              mutateActiveMap((current) => ({
-                ...current,
-                nodes: current.nodes.map((n) => (n.id === nodeId ? { ...n, title } : n)),
-              }))
-            }
-            onToggleFriction={(nodeId) =>
-              mutateActiveMap((current) => ({
-                ...current,
-                nodes: current.nodes.map((n) =>
-                  n.id === nodeId ? { ...n, hasFriction: !n.hasFriction } : n
-                ),
-              }))
-            }
-            onDuplicateNode={handleDuplicateNode}
-            onDeleteNode={handleDeleteNode}
-            onBatchDeleteNodes={handleBatchDeleteNodes}
-            onDeleteEdge={(edgeId) => {
-              mutateActiveMap((current) => ({
-                ...current,
-                edges: current.edges.filter((e) => e.id !== edgeId),
-              }));
-              setSelection(null);
-            }}
-            onToggleFrictionSpotlight={() =>
-              setViewState((prev) => ({
-                ...prev,
-                frictionSpotlight: !prev.frictionSpotlight,
-              }))
-            }
-            onZoomChange={(zoom) => setViewState((prev) => ({ ...prev, zoom }))}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-          />
+          >
+            <CompareStudioView
+              activeMap={activeMap}
+              maps={maps}
+              viewState={viewState}
+              themeMode={getThemeById(viewState.themeId, customThemes).mode}
+              selection={selection}
+              spotlightMetrics={spotlightMetrics}
+              onSelect={setSelection}
+              onCreateToBeVariant={handleCreateToBeVariant}
+              onLinkBaselineMap={(baselineMapId) =>
+                mutateActiveMap((current) => ({ ...current, baselineMapId }))
+              }
+              onUpdateNodesTransform={handleUpdateNodesTransform}
+              onCreateEdge={handleCreateEdge}
+              onInsertIntoEdge={handleInsertIntoEdge}
+              onRenameNode={(nodeId, title) =>
+                mutateActiveMap((current) => ({
+                  ...current,
+                  nodes: current.nodes.map((n) => (n.id === nodeId ? { ...n, title } : n)),
+                }))
+              }
+              onToggleFriction={(nodeId) =>
+                mutateActiveMap((current) => ({
+                  ...current,
+                  nodes: current.nodes.map((n) =>
+                    n.id === nodeId ? { ...n, hasFriction: !n.hasFriction } : n
+                  ),
+                }))
+              }
+              onDuplicateNode={handleDuplicateNode}
+              onDeleteNode={handleDeleteNode}
+              onBatchDeleteNodes={handleBatchDeleteNodes}
+              onDeleteEdge={(edgeId) => {
+                mutateActiveMap((current) => ({
+                  ...current,
+                  edges: current.edges.filter((e) => e.id !== edgeId),
+                }));
+                setSelection(null);
+              }}
+              onToggleFrictionSpotlight={() =>
+                setViewState((prev) => ({
+                  ...prev,
+                  frictionSpotlight: !prev.frictionSpotlight,
+                }))
+              }
+              onZoomChange={(zoom) => setViewState((prev) => ({ ...prev, zoom }))}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+            />
+          </Suspense>
         ) : viewState.workspaceTab === 'audit' ? (
           <FlowAuditView
             map={activeMap}
+            allMaps={maps}
             baselineMap={baselineMap}
             onInspectNode={(nodeId) => {
               setViewState((prev) => ({ ...prev, workspaceTab: 'spine' }));
-              setSelection({ kind: 'nodes', nodeIds: [nodeId] });
+              setSelection({ kind: 'nodes', nodeIds: [nodeId] }, true);
             }}
+            onOpenSubProcessMap={(childMapId) => handleDrillIntoMap(childMapId)}
             onToggleFriction={(nodeId) =>
               mutateActiveMap((current) => ({
                 ...current,
@@ -894,15 +1039,20 @@ export const App: React.FC = () => {
         ) : (
           <SpineCanvas
             map={activeMap}
+            allMaps={maps}
             viewState={viewState}
             themeMode={getThemeById(viewState.themeId, customThemes).mode}
             selection={selection}
             readOnly={isMapApproved}
+            keyboardDisabled={Boolean(floatingSubModal)}
+            inspectorOpen={isInspectorOpen}
             storyMode={viewState.workspaceTab === 'story'}
             storyActiveNodeId={effectiveStoryNodeId}
             spotlightMetrics={spotlightMetrics}
             onStorySelectNode={setStoryNodeId}
-            onSelect={setSelection}
+            onOpenSubProcess={(nodeId) => handleOpenSubProcessNode(activeMap.id, nodeId)}
+            onInspectNode={(nodeId) => setSelection({ kind: 'nodes', nodeIds: [nodeId] }, true)}
+            onSelect={(next) => setSelection(next)}
             onUpdateNodesTransform={handleUpdateNodesTransform}
             onCreateEdge={handleCreateEdge}
             onInsertIntoEdge={handleInsertIntoEdge}
@@ -972,23 +1122,32 @@ export const App: React.FC = () => {
         {viewState.workspaceTab === 'story' && (
           <StoryModeOverlay
             map={activeMap}
+            allMaps={maps}
             activeNodeId={effectiveStoryNodeId}
             bottlenecksOnly={storyBottlenecksOnly}
+            canReturnToParent={drillStack.length > 0}
             onSelectNodeId={setStoryNodeId}
             onToggleBottlenecksOnly={() => setStoryBottlenecksOnly((prev) => !prev)}
+            onStepIntoSubProcess={(childMapId) => handleDrillIntoMap(childMapId)}
+            onReturnToParent={() => {
+              const parentId = drillStack[drillStack.length - 1];
+              if (parentId) handleNavigateBreadcrumb(parentId);
+            }}
             onExit={() =>
               setViewState((prev) => ({ ...prev, workspaceTab: 'spine' }))
             }
           />
         )}
 
-        {viewState.workspaceTab !== 'story' && (
+        {viewState.workspaceTab !== 'story' && isInspectorOpen && (
           <NodeInspector
             map={activeMap}
             allMaps={maps}
             selection={selection}
-            onClose={() => setSelection(null)}
-            onSelect={setSelection}
+            onClose={() => setIsInspectorOpen(false)}
+            onSelect={(next) => setSelection(next, next !== null)}
+            onOpenSubProcess={(nodeId) => handleOpenSubProcessNode(activeMap.id, nodeId)}
+            onCreateLinkedSubProcess={handleCreateLinkedSubProcessForNode}
             onUpdateMapMeta={(patch) => {
               const keys = Object.keys(patch);
               const isTextOnly =
@@ -1073,46 +1232,125 @@ export const App: React.FC = () => {
         onResetSamples={handleResetSamples}
       />
 
-      <ThemeStudioModal
-        isOpen={isThemeStudioOpen}
-        activeThemeId={viewState.themeId}
-        customThemes={customThemes}
-        onSelectTheme={(themeId) => setViewState((prev) => ({ ...prev, themeId }))}
-        onSaveCustomTheme={(theme) => {
-          setCustomThemes((prev) => {
-            const exists = prev.some((t) => t.id === theme.id);
-            return exists ? prev.map((t) => (t.id === theme.id ? theme : t)) : [...prev, theme];
-          });
-          showToast(`Saved custom theme "${theme.name}"`);
-        }}
-        onDeleteCustomTheme={(themeId) => {
-          setCustomThemes((prev) => prev.filter((t) => t.id !== themeId));
-          if (viewState.themeId === themeId) {
-            setViewState((prev) => ({ ...prev, themeId: 'standard-cosmic' }));
-          }
-          showToast('Custom theme deleted');
-        }}
-        onClose={() => setIsThemeStudioOpen(false)}
-      />
+      {isThemeStudioOpen && (
+        <Suspense fallback={null}>
+          <ThemeStudioModal
+            isOpen={isThemeStudioOpen}
+            activeThemeId={viewState.themeId}
+            customThemes={customThemes}
+            onSelectTheme={(themeId) => setViewState((prev) => ({ ...prev, themeId }))}
+            onSaveCustomTheme={(theme) => {
+              setCustomThemes((prev) => {
+                const exists = prev.some((t) => t.id === theme.id);
+                return exists ? prev.map((t) => (t.id === theme.id ? theme : t)) : [...prev, theme];
+              });
+              showToast(`Saved custom theme "${theme.name}"`);
+            }}
+            onDeleteCustomTheme={(themeId) => {
+              setCustomThemes((prev) => prev.filter((t) => t.id !== themeId));
+              if (viewState.themeId === themeId) {
+                setViewState((prev) => ({ ...prev, themeId: 'standard-cosmic' }));
+              }
+              showToast('Custom theme deleted');
+            }}
+            onClose={() => setIsThemeStudioOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <CsvCalibrationModal
-        isOpen={isCsvModalOpen}
-        map={activeMap}
-        onApplyCalibration={(updates, monthlyVolume) => {
-          mutateActiveMap((current) =>
-            applyCalibratedTimingsToMap(current, updates, monthlyVolume)
-          );
-          showToast(`Calibrated ${updates.length} stage timing(s) from CSV`);
-        }}
-        onClose={() => setIsCsvModalOpen(false)}
-      />
+      {isCsvModalOpen && (
+        <Suspense fallback={null}>
+          <CsvCalibrationModal
+            isOpen={isCsvModalOpen}
+            map={activeMap}
+            onApplyCalibration={(updates, monthlyVolume) => {
+              mutateActiveMap((current) =>
+                applyCalibratedTimingsToMap(current, updates, monthlyVolume)
+              );
+              showToast(`Calibrated ${updates.length} stage timing(s) from CSV`);
+            }}
+            onClose={() => setIsCsvModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <FrictionHooksModal
-        isOpen={isIssueHooksOpen}
-        map={activeMap}
-        onNotify={showToast}
-        onClose={() => setIsIssueHooksOpen(false)}
-      />
+      {isIssueHooksOpen && (
+        <Suspense fallback={null}>
+          <FrictionHooksModal
+            isOpen={isIssueHooksOpen}
+            map={activeMap}
+            onNotify={showToast}
+            onClose={() => setIsIssueHooksOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {viewState.workspaceTab !== 'story' &&
+        !isInspectorOpen &&
+        selection?.kind === 'nodes' &&
+        selection.nodeIds.length > 1 && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed bottom-4 left-4 z-30 flex items-center gap-2.5 px-3 py-1.5 rounded-xl plx-glass border border-[var(--plx-border)] shadow-xl text-xs"
+          >
+            <span className="tabular-nums-mono text-[10.5px] uppercase tracking-[0.12em] text-[var(--prism-primary)]">
+              {selection.nodeIds.length} Shapes Selected
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsInspectorOpen(true)}
+              className="px-2 py-0.5 rounded-md border border-[var(--plx-border)] hover:border-[var(--prism-primary)] text-[11px] font-medium text-[var(--plx-text)]"
+            >
+              Menu
+            </button>
+            <button
+              type="button"
+              onClick={() => handleBatchDeleteNodes(selection.nodeIds)}
+              className="px-2 py-0.5 rounded-md border text-[11px] font-medium"
+              style={{
+                borderColor: 'var(--prism-danger)',
+                color: 'var(--prism-danger)',
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        )}
+
+      {floatingSubModal && (() => {
+        const parentMap = maps.find((m) => m.id === floatingSubModal.parentMapId);
+        const parentNode = parentMap?.nodes.find((n) => n.id === floatingSubModal.nodeId);
+        const childMap = parentNode?.subProcessMapId
+          ? maps.find((m) => m.id === parentNode.subProcessMapId)
+          : undefined;
+        if (!parentMap || !parentNode || !childMap) return null;
+        return (
+          <SubProcessModal
+            parentMap={parentMap}
+            parentNode={parentNode}
+            childMap={childMap}
+            allMaps={maps}
+            viewState={viewState}
+            themeMode={getThemeById(viewState.themeId, customThemes).mode}
+            onClose={() => setFloatingSubModal(null)}
+            onDrillDown={(childId) => handleDrillIntoMap(childId, parentMap.id)}
+            onOpenNestedSubProcess={handleOpenSubProcessNode}
+            onMutateMap={(mapId, updater, recordHistory = true) =>
+              mutateMapById(mapId, updater, recordHistory)
+            }
+            onUpdateNodesTransformForMap={handleUpdateNodesTransformForMap}
+            onUndoMap={(mapId) => {
+              undoForMap(mapId);
+            }}
+            onRedoMap={(mapId) => {
+              redoForMap(mapId);
+            }}
+            onAddShapeToMap={handleAddShapeToMap}
+            onCreateLinkedSubProcessForMap={handleCreateLinkedSubProcessForMap}
+            onFlushHistory={flushHistoryCoalescing}
+          />
+        );
+      })()}
 
       {toast && (
         <div

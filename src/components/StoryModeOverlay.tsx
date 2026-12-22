@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Filter,
   GitBranch,
+  Layers,
   Play,
   Users,
   X,
@@ -15,10 +18,14 @@ import { analyseProcessMap, formatCurrencyGbp, formatMinutes } from '../utils/an
 
 interface StoryModeOverlayProps {
   map: ProcessMap;
+  allMaps?: ProcessMap[];
   activeNodeId: string | null;
   bottlenecksOnly: boolean;
+  canReturnToParent?: boolean;
   onSelectNodeId: (nodeId: string) => void;
   onToggleBottlenecksOnly: () => void;
+  onStepIntoSubProcess?: (childMapId: string) => void;
+  onReturnToParent?: () => void;
   onExit: () => void;
 }
 
@@ -34,6 +41,7 @@ const SHAPE_LABEL: Record<string, string> = {
   touchpoint: 'Handshake',
   document: 'Data Object',
   action: 'Task',
+  subprocess: 'Sub-Process',
 };
 
 /**
@@ -42,13 +50,18 @@ const SHAPE_LABEL: Record<string, string> = {
  */
 export const StoryModeOverlay: React.FC<StoryModeOverlayProps> = ({
   map,
+  allMaps = [],
   activeNodeId,
   bottlenecksOnly,
+  canReturnToParent = false,
   onSelectNodeId,
   onToggleBottlenecksOnly,
+  onStepIntoSubProcess,
+  onReturnToParent,
   onExit,
 }) => {
-  const analytics = useMemo(() => analyseProcessMap(map), [map]);
+  const [showDetails, setShowDetails] = React.useState(false);
+  const analytics = useMemo(() => analyseProcessMap(map, allMaps), [map, allMaps]);
 
   const sequence = useMemo(() => {
     if (!bottlenecksOnly) return analytics.orderedNodes;
@@ -148,10 +161,10 @@ export const StoryModeOverlay: React.FC<StoryModeOverlayProps> = ({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[min(680px,calc(100vw-2rem))] plx-glass rounded-2xl border shadow-2xl overflow-hidden transition-all"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(780px,calc(100vw-2rem))] plx-glass rounded-xl border shadow-2xl overflow-hidden transition-all"
       style={{
         borderColor: activeNode.hasFriction ? 'rgba(244, 63, 94, 0.45)' : 'var(--plx-border)',
-        boxShadow: '0 24px 60px rgba(0, 0, 0, 0.45)',
+        boxShadow: '0 16px 40px rgba(0, 0, 0, 0.38)',
       }}
     >
       {/* Progress hairline */}
@@ -165,33 +178,171 @@ export const StoryModeOverlay: React.FC<StoryModeOverlayProps> = ({
         />
       </div>
 
-      {/* Header bar */}
-      <div className="px-5 py-2.5 flex items-center justify-between gap-3 border-b border-[var(--plx-border)] bg-[var(--plx-card-header)]">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Expandable Detail Drawer (shape type, territory, description, telemetry & friction) */}
+      {showDetails && (
+        <div className="px-4 py-3 border-b border-[var(--plx-border)] bg-[var(--plx-bg)]/60 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="tabular-nums-mono text-[9.5px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-[var(--plx-border)]"
+                style={{ color: laneAccent }}
+              >
+                {LANE_LABEL[activeNode.lane]}
+              </span>
+              <span className="tabular-nums-mono text-[10px] uppercase tracking-wider text-[var(--plx-text)] font-semibold">
+                {SHAPE_LABEL[activeNode.shape] || activeNode.shape}
+              </span>
+              {activeNode.stepCode && (
+                <span className="tabular-nums-mono text-[10px] text-[var(--plx-text-muted)]">
+                  · Step {activeNode.stepCode}
+                </span>
+              )}
+            </div>
+
+            {activeMetrics && (
+              <span className="inline-flex items-center gap-1.5 tabular-nums-mono text-[10.5px] text-[var(--plx-text)]">
+                <Clock className="w-3 h-3 text-[var(--plx-text-muted)]" />
+                <span>{formatMinutes(activeMetrics.touchMinutes)} touch</span>
+                {activeMetrics.waitMinutes > 0 && (
+                  <span className="text-[var(--prism-danger)]">
+                    + {formatMinutes(activeMetrics.waitMinutes)} wait
+                  </span>
+                )}
+                <span className="opacity-50">·</span>
+                <span>{formatCurrencyGbp(activeMetrics.singleRunCostGbp)}/run</span>
+                <span className="opacity-50">·</span>
+                <span style={{ color: 'var(--prism-primary)' }}>
+                  {formatCurrencyGbp(activeMetrics.annualCostGbp, true)}/yr
+                </span>
+              </span>
+            )}
+          </div>
+
+          {activeNode.description && (
+            <p className="text-[var(--plx-text-muted)] leading-relaxed">
+              {activeNode.description}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            {activeNode.owner && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--plx-surface)] border border-[var(--plx-border)] text-[var(--plx-text)]">
+                <Users className="w-3 h-3 text-[var(--plx-text-muted)]" />
+                {activeNode.owner}
+              </span>
+            )}
+            {activeNode.systems.map((sys) => (
+              <span
+                key={sys}
+                className="px-2 py-0.5 rounded-md bg-[var(--plx-surface)] border border-[var(--plx-border)] text-[var(--plx-text-muted)] tabular-nums-mono text-[10px]"
+              >
+                {sys}
+              </span>
+            ))}
+            <span className="ml-auto tabular-nums-mono text-[10px] text-[var(--plx-text-muted)]">
+              Flow: {formatMinutes(analytics.totalLeadMinutes)} · {analytics.efficiencyPct}% Eff · {analytics.boundaryCrossings} crossings
+            </span>
+          </div>
+
+          {activeNode.hasFriction && activeNode.frictionNote && (
+            <div
+              className="rounded-lg px-2.5 py-1.5 border flex items-center justify-between gap-2 text-[11px]"
+              style={{
+                backgroundColor: 'rgba(244, 63, 94, 0.08)',
+                borderColor: 'rgba(244, 63, 94, 0.3)',
+              }}
+            >
+              <span className="text-[var(--plx-text)]">
+                <strong className="uppercase text-[var(--prism-danger)] mr-1.5">
+                  {activeNode.frictionSeverity}:
+                </strong>
+                {activeNode.frictionNote}
+              </span>
+              {activeMetrics && activeMetrics.annualFrictionCostGbp > 0 && (
+                <span className="shrink-0 tabular-nums-mono font-semibold text-[var(--prism-danger)]">
+                  {formatCurrencyGbp(activeMetrics.annualFrictionCostGbp, true)}/yr
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Slim Single-Strip Presenter Bar */}
+      <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Step Counter + Uncluttered Stage Name */}
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <span
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md tabular-nums-mono text-[10px] font-semibold uppercase tracking-wider border border-[var(--plx-border)] bg-[var(--plx-bg)]/60"
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md tabular-nums-mono text-[10px] font-semibold border border-[var(--plx-border)] bg-[var(--plx-bg)]/60 shrink-0"
             style={{ color: laneAccent }}
           >
             <Play className="w-2.5 h-2.5" />
             {String(currentIndex + 1).padStart(2, '0')} / {String(sequence.length).padStart(2, '0')}
           </span>
-          <span
-            className="tabular-nums-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md border border-[var(--plx-border)]"
-            style={{ color: laneAccent }}
-          >
-            {LANE_LABEL[activeNode.lane]}
-          </span>
-          <span className="tabular-nums-mono text-[10px] uppercase tracking-wider text-[var(--plx-text-muted)]">
-            {SHAPE_LABEL[activeNode.shape] || activeNode.shape}
-          </span>
-          {activeNode.stepCode && (
-            <span className="tabular-nums-mono text-[10px] text-[var(--plx-text-muted)] opacity-75 truncate">
-              · {activeNode.stepCode}
+
+          <h3 className="font-display text-sm font-bold text-[var(--plx-text)] truncate min-w-0">
+            {activeNode.title}
+          </h3>
+
+          {activeNode.hasFriction && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded tabular-nums-mono text-[9.5px] font-semibold uppercase shrink-0"
+              style={{
+                color: 'var(--prism-danger)',
+                backgroundColor: 'rgba(244, 63, 94, 0.14)',
+              }}
+            >
+              <AlertTriangle className="w-2.5 h-2.5" />
+              <span>{activeNode.frictionSeverity}</span>
             </span>
           )}
         </div>
 
+        {/* Right: Compact Navigation & Filter Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {canReturnToParent && onReturnToParent && (
+            <button
+              type="button"
+              onClick={onReturnToParent}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-[var(--plx-border)] text-[var(--prism-primary)] hover:border-[var(--prism-primary)] transition-colors"
+            >
+              <ArrowLeft className="w-3 h-3" />
+              <span>Parent</span>
+            </button>
+          )}
+
+          {activeNode.shape === 'subprocess' &&
+            activeMetrics?.subProcess &&
+            !activeMetrics.subProcess.isMissing &&
+            !activeMetrics.subProcess.isCycle &&
+            onStepIntoSubProcess && (
+              <button
+                type="button"
+                onClick={() => onStepIntoSubProcess(activeMetrics.subProcess!.childMapId)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-950"
+                style={{ backgroundColor: 'var(--prism-primary)' }}
+                title={`Step into ${activeMetrics.subProcess.childMapTitle}`}
+              >
+                <Layers className="w-3 h-3" />
+                <span>Step Into Sub-Process</span>
+              </button>
+            )}
+
+          <button
+            type="button"
+            onClick={() => setShowDetails((prev) => !prev)}
+            title={showDetails ? 'Hide stage details' : 'Show shape & stage details'}
+            aria-expanded={showDetails}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+              showDetails
+                ? 'border-[var(--prism-primary)] text-[var(--prism-primary)] bg-[var(--plx-card-header)]'
+                : 'border-[var(--plx-border)] text-[var(--plx-text-muted)] hover:text-[var(--plx-text)]'
+            }`}
+          >
+            {showDetails ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+            <span className="hidden sm:inline">Details</span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleBottlenecksOnly}
@@ -201,7 +352,7 @@ export const StoryModeOverlay: React.FC<StoryModeOverlayProps> = ({
                 ? 'No friction stages flagged in this map'
                 : 'Filter walkthrough to bottleneck stages only'
             }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors border ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors border ${
               bottlenecksOnly
                 ? 'text-[var(--prism-danger)] border-[var(--prism-danger)] bg-[rgba(244,63,94,0.12)]'
                 : 'text-[var(--plx-text-muted)] border-[var(--plx-border)] hover:text-[var(--plx-text)]'
@@ -210,162 +361,68 @@ export const StoryModeOverlay: React.FC<StoryModeOverlayProps> = ({
             <Filter className="w-3 h-3" />
             <span>Bottlenecks ({analytics.frictionCount})</span>
           </button>
-          <button
-            type="button"
-            onClick={onExit}
-            title="Exit Walkthrough (Esc)"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--plx-text-muted)] hover:text-[var(--plx-text)] border border-[var(--plx-border)] transition-colors"
-          >
-            <X className="w-3 h-3" />
-            <span className="hidden sm:inline">Esc</span>
-          </button>
-        </div>
-      </div>
 
-      {/* Main narrative content */}
-      <div className="px-5 py-3.5 space-y-3">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1 min-w-0">
-            <h3 className="font-display text-base font-bold text-[var(--plx-text)] leading-snug">
-              {activeNode.title}
-            </h3>
-            {activeNode.description && (
-              <p className="text-xs text-[var(--plx-text-muted)] leading-relaxed">
-                {activeNode.description}
-              </p>
-            )}
-          </div>
+          <div className="h-4 w-px bg-[var(--plx-border)] mx-0.5" />
 
-          {activeMetrics && (
-            <div className="shrink-0 text-right space-y-0.5 bg-[var(--plx-surface)] border border-[var(--plx-border)] rounded-xl px-3 py-2">
-              <div className="flex items-center justify-end gap-1.5 tabular-nums-mono text-[11px] text-[var(--plx-text)]">
-                <Clock className="w-3 h-3 text-[var(--plx-text-muted)]" />
-                <span>{formatMinutes(activeMetrics.touchMinutes)} touch</span>
-                {activeMetrics.waitMinutes > 0 && (
-                  <span className="text-[var(--prism-danger)]">
-                    + {formatMinutes(activeMetrics.waitMinutes)} wait
-                  </span>
-                )}
-              </div>
-              <div className="tabular-nums-mono text-[10px] text-[var(--plx-text-muted)]">
-                {formatCurrencyGbp(activeMetrics.singleRunCostGbp)} / run ·{' '}
-                {formatCurrencyGbp(activeMetrics.annualCostGbp, true)}/yr
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Owner + Systems metadata */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          {activeNode.owner && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--plx-surface)] border border-[var(--plx-border)] text-[var(--plx-text)]">
-              <Users className="w-3 h-3 text-[var(--plx-text-muted)]" />
-              {activeNode.owner}
-            </span>
-          )}
-          {activeNode.systems.map((sys) => (
-            <span
-              key={sys}
-              className="px-2 py-1 rounded-lg bg-[var(--plx-surface)] border border-[var(--plx-border)] text-[var(--plx-text-muted)] tabular-nums-mono text-[10px]"
-            >
-              {sys}
-            </span>
-          ))}
-        </div>
-
-        {/* Friction Alert Callout */}
-        {activeNode.hasFriction && (
-          <div
-            className="rounded-xl px-3.5 py-2.5 border flex items-start justify-between gap-3"
-            style={{
-              backgroundColor: 'rgba(244, 63, 94, 0.08)',
-              borderColor: 'rgba(244, 63, 94, 0.32)',
-            }}
-          >
-            <div className="flex items-start gap-2 min-w-0">
-              <AlertTriangle className="w-3.5 h-3.5 text-[var(--prism-danger)] shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <div className="tabular-nums-mono text-[10px] uppercase tracking-wider text-[var(--prism-danger)] font-semibold">
-                  {activeNode.frictionSeverity} Friction Point
-                </div>
-                <p className="text-xs text-[var(--plx-text)] mt-0.5">
-                  {activeNode.frictionNote ||
-                    'Delay or manual rework concentrated at this stage.'}
-                </p>
-              </div>
-            </div>
-            {activeMetrics && activeMetrics.annualFrictionCostGbp > 0 && (
-              <div className="shrink-0 text-right tabular-nums-mono">
-                <div className="text-xs font-semibold text-[var(--prism-danger)]">
-                  {formatCurrencyGbp(activeMetrics.annualFrictionCostGbp, true)}/yr
-                </div>
-                <div className="text-[10px] text-[var(--plx-text-muted)]">friction exposure</div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Decision / Branch Choices when multiple paths diverge */}
-        {outgoingBranches.length > 1 && (
-          <div className="pt-0.5 space-y-1.5">
-            <div className="flex items-center gap-1.5 tabular-nums-mono text-[10px] uppercase tracking-wider text-[var(--plx-text-muted)]">
-              <GitBranch className="w-3 h-3" />
-              <span>Follow Branch</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {outgoingBranches.map(({ edge, target }) => (
-                <button
-                  key={edge.id}
-                  type="button"
-                  onClick={() => onSelectNodeId(target.id)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[var(--plx-border)] bg-[var(--plx-surface)] hover:border-[var(--prism-primary)] text-[var(--plx-text)] transition-colors"
-                >
-                  {edge.label && (
-                    <span className="tabular-nums-mono text-[10px] text-[var(--prism-primary)]">
-                      [{edge.label}]
-                    </span>
-                  )}
-                  <span className="truncate max-w-[210px]">{target.title}</span>
-                  <ArrowRight className="w-3 h-3 text-[var(--plx-text-muted)]" />
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Footer navigation */}
-      <div className="px-5 py-2.5 border-t border-[var(--plx-border)] bg-[var(--plx-card-header)] flex items-center justify-between gap-3">
-        <div className="tabular-nums-mono text-[10px] text-[var(--plx-text-muted)] truncate">
-          Lead Time: <strong className="text-[var(--plx-text)]">{formatMinutes(analytics.totalLeadMinutes)}</strong> ·
-          Efficiency: <strong className="text-[var(--plx-text)]">{analytics.efficiencyPct}%</strong> ·
-          Boundary Tax: <strong className="text-[var(--plx-text)]">{analytics.boundaryCrossings} crossings</strong>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => prevNode && onSelectNodeId(prevNode.id)}
             disabled={!prevNode}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--plx-border)] text-[var(--plx-text)] hover:bg-[var(--plx-surface)] disabled:opacity-35 transition-colors"
+            title="Previous stage (Left Arrow)"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-[var(--plx-border)] text-[var(--plx-text)] hover:bg-[var(--plx-surface)] disabled:opacity-35 transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Prev</span>
+            <span className="hidden sm:inline">Prev</span>
           </button>
           <button
             type="button"
             onClick={() => (nextNode ? onSelectNodeId(nextNode.id) : onExit())}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+            title={nextNode ? 'Next stage (Right Arrow)' : 'Finish Walkthrough'}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors"
             style={{
               backgroundColor: 'var(--prism-primary)',
               color: 'var(--plx-bg)',
             }}
           >
-            <span>{nextNode ? 'Next Stage' : 'Finish'}</span>
+            <span>{nextNode ? 'Next' : 'Finish'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onExit}
+            title="Exit Walkthrough (Esc)"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-[var(--plx-text-muted)] hover:text-[var(--plx-text)] border border-[var(--plx-border)] transition-colors"
+          >
+            <X className="w-3 h-3" />
           </button>
         </div>
       </div>
+
+      {/* Slim Inline Branch Strip (only when diverging at a Gateway) */}
+      {outgoingBranches.length > 1 && (
+        <div className="px-3.5 py-1.5 border-t border-[var(--plx-border)] bg-[var(--plx-card-header)]/70 flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 tabular-nums-mono text-[9.5px] uppercase tracking-wider text-[var(--plx-text-muted)] mr-1">
+            <GitBranch className="w-3 h-3" />
+            <span>Branch:</span>
+          </span>
+          {outgoingBranches.map(({ edge, target }) => (
+            <button
+              key={edge.id}
+              type="button"
+              onClick={() => onSelectNodeId(target.id)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium border border-[var(--plx-border)] bg-[var(--plx-surface)] hover:border-[var(--prism-primary)] text-[var(--plx-text)] transition-colors"
+            >
+              {edge.label && (
+                <span className="tabular-nums-mono text-[9.5px] text-[var(--prism-primary)]">
+                  [{edge.label}]
+                </span>
+              )}
+              <span className="truncate max-w-[180px]">{target.title}</span>
+              <ArrowRight className="w-2.5 h-2.5 text-[var(--plx-text-muted)]" />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

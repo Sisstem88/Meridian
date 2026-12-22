@@ -4,6 +4,7 @@ import {
   buildPreDragNodesSnapshot,
   computeParallelEdgeOffsets,
   computeWorldBounds,
+  computeZoomToFit,
   getNodeVisualBounds,
   inferLaneFromX,
   resolveEdgeGeometry,
@@ -313,5 +314,29 @@ describe('World bounds, drag undo snapshots & Meridian lane inference', () => {
     expect(byId.get('n2')!.x).toBe(285);
     expect(byId.get('n1')!.y).toBeLessThan(byId.get('n2')!.y);
     expect(byId.get('n2')!.y).toBeLessThan(byId.get('n3')!.y);
+  });
+
+  it('centres the Meridian line (pan.x = 0) on Zoom to Fit even for asymmetric one-sided maps', () => {
+    const empty = computeZoomToFit(new Map(), 1280, 744);
+    expect(empty).toEqual({ zoom: 85, pan: { x: 0, y: 64 } });
+
+    // Internal-only asymmetric map (like RMA Submission starter): Meridian must stay at pan.x = 0
+    const internalOnly = new Map<string, VisualBounds>([
+      ['start', { left: -34, top: -5, centerX: 0, centerY: 29, width: 68, height: 68 }],
+      ['intake', { left: 15, top: 135, centerX: 163, centerY: 173, width: 296, height: 76 }],
+      ['end', { left: -34, top: 280, centerX: 0, centerY: 314, width: 68, height: 68 }],
+    ]);
+    const fitOneSided = computeZoomToFit(internalOnly, 1280, 744);
+    expect(fitOneSided.pan.x).toBe(0);
+    expect(fitOneSided.zoom).toBe(100);
+
+    // Far-right asymmetric branch scales symmetrically around x = 0 so it fits inside viewportWidth / 2
+    const farRight = new Map<string, VisualBounds>([
+      ['start', { left: -34, top: 50, centerX: 0, centerY: 84, width: 68, height: 68 }],
+      ['far', { left: 452, top: 180, centerX: 600, centerY: 218, width: 296, height: 76 }],
+    ]);
+    const fitFarRight = computeZoomToFit(farRight, 1280, 744);
+    expect(fitFarRight.pan.x).toBe(0);
+    expect(748 * (fitFarRight.zoom / 100)).toBeLessThanOrEqual(1280 / 2);
   });
 });

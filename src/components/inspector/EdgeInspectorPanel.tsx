@@ -11,9 +11,10 @@ const EDGE_STYLES: { id: EdgeStyle; label: string }[] = [
   { id: 'friction', label: 'Friction' },
 ];
 
-interface EdgeInspectorPanelProps {
+export interface EdgeInspectorPanelProps {
   map: ProcessMap;
   edge: ProcessEdge;
+  contained?: boolean;
   onClose: () => void;
   onUpdateEdge: (edgeId: string, patch: Partial<ProcessEdge>) => void;
   onSwapEdge: (edgeId: string) => void;
@@ -24,6 +25,7 @@ interface EdgeInspectorPanelProps {
 export const EdgeInspectorPanel: React.FC<EdgeInspectorPanelProps> = ({
   map,
   edge,
+  contained = false,
   onClose,
   onUpdateEdge,
   onSwapEdge,
@@ -39,7 +41,11 @@ export const EdgeInspectorPanel: React.FC<EdgeInspectorPanelProps> = ({
   return (
     <aside
       onBlurCapture={onFlushHistory}
-      className="fixed top-16 right-4 bottom-16 w-[330px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+      className={
+        contained
+          ? 'relative w-[310px] shrink-0 h-full border-l border-[var(--plx-border)] bg-[var(--plx-surface)] flex flex-col overflow-hidden'
+          : 'fixed top-16 right-4 bottom-16 w-[330px] z-30 flex flex-col rounded-2xl border border-[var(--plx-border)] bg-[var(--plx-surface)]/95 backdrop-blur-xl shadow-2xl overflow-hidden'
+      }
     >
       <div className="px-4 py-3 plx-header-strip flex items-center justify-between">
         <span className="tabular-nums-mono text-[10px] tracking-[0.16em] uppercase text-[var(--prism-primary)]">

@@ -215,7 +215,7 @@ export const FlowEdgeLayer: React.FC<FlowEdgeLayerProps> = ({
         const pillW = labelText ? Math.max(60, labelText.length * 7.2 + 20) : 0;
 
         return (
-          <g key={edge.id} style={{ opacity: dimmed ? 0.16 : 1 }} className="transition-opacity">
+          <g key={edge.id} data-edge-id={edge.id} style={{ opacity: dimmed ? 0.16 : 1 }} className="transition-opacity">
             {/* Wide invisible hit target */}
             <path
               d={geom.pathD}

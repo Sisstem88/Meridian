@@ -105,8 +105,8 @@ export const CompareStudioView: React.FC<CompareStudioViewProps> = ({
 
   const diff = useMemo(() => {
     if (!effectiveAsIs || !effectiveToBe) return null;
-    return compareProcessMaps(effectiveAsIs, effectiveToBe);
-  }, [effectiveAsIs, effectiveToBe]);
+    return compareProcessMaps(effectiveAsIs, effectiveToBe, maps);
+  }, [effectiveAsIs, effectiveToBe, maps]);
 
   if (!effectiveAsIs || !effectiveToBe || !diff) {
     const candidateBaselines = maps.filter((m) => m.id !== activeMap.id);
@@ -392,6 +392,7 @@ export const CompareStudioView: React.FC<CompareStudioViewProps> = ({
           <div className="flex-1 min-h-0 flex relative overflow-hidden">
             <SpineCanvas
               map={effectiveAsIs}
+              allMaps={maps}
               viewState={viewState}
               themeMode={themeMode}
               selection={asIsSelection}
@@ -454,6 +455,7 @@ export const CompareStudioView: React.FC<CompareStudioViewProps> = ({
           <div className="flex-1 min-h-0 flex relative overflow-hidden">
             <SpineCanvas
               map={effectiveToBe}
+              allMaps={maps}
               viewState={viewState}
               themeMode={themeMode}
               selection={toBeIsEditableActive ? selection : null}

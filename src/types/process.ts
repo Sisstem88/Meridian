@@ -1,6 +1,12 @@
 export type NodeLane = 'external' | 'internal' | 'spine';
 
-export type ShapeKind = 'terminal' | 'action' | 'touchpoint' | 'decision' | 'document';
+export type ShapeKind =
+  | 'terminal'
+  | 'action'
+  | 'touchpoint'
+  | 'decision'
+  | 'document'
+  | 'subprocess';
 
 export type EventRole = 'start' | 'intermediate' | 'end';
 
@@ -60,6 +66,10 @@ export interface ProcessNode {
   hourlyRateGbp?: number;
   /** Identifier of original source node when cloned into a To-Be variant (As-Is vs To-Be lineage) */
   originNodeId?: string;
+  /** Linked workspace ProcessMap ID when shape is 'subprocess' (BPMN Call Activity) */
+  subProcessMapId?: string;
+  /** When true on a 'subprocess' node, uses manual Touch/Wait/Rate instead of rolling up from child map */
+  subProcessManualOverride?: boolean;
   hasFriction: boolean;
   frictionSeverity: FrictionSeverity;
   frictionNote: string;

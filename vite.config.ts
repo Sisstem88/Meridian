@@ -72,12 +72,21 @@ function meridianWorkspaceSyncPlugin(): Plugin {
     configureServer(server) {
       attachSyncMiddleware(server.middlewares);
     },
-    configurePreviewServer(server) {
-      attachSyncMiddleware(server.middlewares);
-    },
   };
 }
 
 export default defineConfig({
+  base: './',
   plugins: [react(), meridianWorkspaceSyncPlugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom'],
+          'lucide-react': ['lucide-react'],
+          'dictionary-of-colour-combinations': ['dictionary-of-colour-combinations'],
+        },
+      },
+    },
+  },
 });

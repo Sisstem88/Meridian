@@ -6,11 +6,14 @@ import {
   Copy,
   FileText,
   Flag,
+  Layers,
   Link2,
   Mail,
   Octagon,
   Play,
+  Plus,
   RotateCw,
+  SlidersHorizontal,
   Table2,
   Trash2,
   User,
@@ -24,6 +27,7 @@ import {
   ProcessNode,
   TaskKind,
 } from '../types/process';
+import { SubProcessSummary, formatMinutes } from '../utils/analytics';
 import { NodeDiffStatus } from '../utils/diff';
 import { VisualBounds } from '../utils/geometry';
 
@@ -70,6 +74,9 @@ interface ProcessShapeNodeProps {
   isStoryDimmed?: boolean;
   spotlightMetricText?: string | null;
   diffStatus?: NodeDiffStatus | null;
+  subProcessSummary?: SubProcessSummary;
+  onOpenSubProcess?: (nodeId: string) => void;
+  onInspectNode?: (nodeId: string) => void;
   onPointerDownNode: (e: React.PointerEvent<HTMLDivElement>, nodeId: string) => void;
   onPointerUpNode: (e: React.PointerEvent<HTMLDivElement>, nodeId: string) => void;
   onStartConnect: (
@@ -109,6 +116,9 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
   isStoryDimmed = false,
   spotlightMetricText = null,
   diffStatus = null,
+  subProcessSummary,
+  onOpenSubProcess,
+  onInspectNode,
   onPointerDownNode,
   onPointerUpNode,
   onStartConnect,
@@ -143,10 +153,13 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
     }
   };
 
+  const effectiveFriction =
+    node.hasFriction || (node.shape === 'subprocess' && (subProcessSummary?.frictionCount ?? 0) > 0);
+
   const matchesLane = laneFilter === 'all' || laneFilter === node.lane;
   const dimmed = storyMode
     ? isStoryDimmed
-    : !matchesLane || (frictionSpotlight && !node.hasFriction);
+    : !matchesLane || (frictionSpotlight && !effectiveFriction);
 
   const laneColor =
     node.lane === 'external'
@@ -155,7 +168,7 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
         ? 'var(--prism-primary)'
         : 'var(--prism-tertiary)';
 
-  const accentColor = node.hasFriction
+  const accentColor = effectiveFriction
     ? 'var(--prism-danger)'
     : node.shape === 'terminal'
       ? (node.eventRole ?? (node.stepCode === 'B' ? 'end' : 'start')) === 'end'
@@ -207,19 +220,28 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
     ? 'var(--prism-primary)'
     : isSelected || isConnectionSource
       ? 'var(--prism-primary)'
-      : node.hasFriction
+      : effectiveFriction
         ? 'var(--prism-danger)'
         : 'var(--m-shape-outline)';
 
   const isHighlightedShape =
     isSelected || isTargetHighlighted || isConnectionSource || isStoryActive;
 
-  const strokeThickness = isHighlightedShape ? 2.25 : node.hasFriction ? 1.75 : 1.5;
+  const strokeThickness =
+    node.shape === 'subprocess'
+      ? isHighlightedShape
+        ? 2.75
+        : 2.25
+      : isHighlightedShape
+        ? 2.25
+        : effectiveFriction
+          ? 1.75
+          : 1.5;
 
   const glowShadow =
     isHighlightedShape
       ? '0 0 24px -3px var(--plx-accent-glow)'
-      : node.hasFriction && frictionSpotlight
+      : effectiveFriction && frictionSpotlight
         ? '0 0 20px -3px rgba(244, 63, 94, 0.35)'
         : 'none';
 
@@ -247,11 +269,21 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
       />
     ) : (
       <div
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          if (!storyMode && !readOnly) setEditingTitle(true);
-        }}
-        title={storyMode || readOnly ? undefined : 'Double-click to rename'}
+        onDoubleClick={
+          !onInspectNode
+            ? (e) => {
+                e.stopPropagation();
+                if (!storyMode && !readOnly) setEditingTitle(true);
+              }
+            : undefined
+        }
+        title={
+          storyMode || readOnly
+            ? undefined
+            : onInspectNode
+              ? 'Double-click to open menu'
+              : 'Double-click to rename'
+        }
         className={className}
       >
         {node.title || 'Untitled Stage'}
@@ -263,6 +295,19 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
       data-node-id={node.id}
       onPointerDown={(e) => onPointerDownNode(e, node.id)}
       onPointerUp={(e) => onPointerUpNode(e, node.id)}
+      onDoubleClick={
+        !storyMode && onInspectNode
+          ? (e) => {
+              e.stopPropagation();
+              onInspectNode(node.id);
+            }
+          : node.shape === 'subprocess' && onOpenSubProcess && !storyMode
+            ? (e) => {
+                e.stopPropagation();
+                onOpenSubProcess(node.id);
+              }
+            : undefined
+      }
       style={{
         position: 'absolute',
         left: 0,
@@ -317,6 +362,16 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
             <span>Connect</span>
           </button>
           <div className="h-3.5 w-px bg-[var(--plx-border)]" />
+          {onInspectNode && (
+            <button
+              type="button"
+              onClick={() => onInspectNode(node.id)}
+              title="Open Stage Inspector (or double-click shape)"
+              className="p-1 rounded text-[var(--plx-text-muted)] hover:text-[var(--prism-primary)] hover:bg-[var(--plx-card-header)] transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleFriction(node.id)}
@@ -494,11 +549,21 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
               )
             ) : (
               <div
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  if (!storyMode) setEditingTitle(true);
-                }}
-                title={storyMode ? undefined : 'Double-click to rename'}
+                onDoubleClick={
+                  !onInspectNode
+                    ? (e) => {
+                        e.stopPropagation();
+                        if (!storyMode) setEditingTitle(true);
+                      }
+                    : undefined
+                }
+                title={
+                  storyMode
+                    ? undefined
+                    : onInspectNode
+                      ? 'Double-click to open menu'
+                      : 'Double-click to rename'
+                }
                 className="font-display font-bold text-[13px] text-[var(--plx-text)] leading-tight whitespace-nowrap"
               >
                 {gatewayLabelText}
@@ -669,6 +734,162 @@ export const ProcessShapeNode: React.FC<ProcessShapeNodeProps> = ({
           )}
         </div>
       )}
+
+      {/* SHAPE 6: BPMN CALL ACTIVITY / COLLAPSED SUB-PROCESS (Double Border + Territory Deviation Bar + [+] Badge) */}
+      {node.shape === 'subprocess' && (() => {
+        const sub = subProcessSummary;
+        const hasExt = sub?.hasExternal ?? false;
+        const hasSpine = sub?.hasSpine ?? false;
+        const hasInt = sub?.hasInternal ?? false;
+        const deviatesOutsideLane =
+          (node.lane === 'internal' && hasExt) ||
+          (node.lane === 'external' && hasInt) ||
+          (node.lane === 'spine' && (hasExt || hasInt));
+        const leadMins = sub && !sub.isMissing && !sub.isCycle
+          ? sub.isManualOverride
+            ? (node.touchMinutes ?? 15) + (node.waitMinutes ?? 0)
+            : sub.touchMinutes + sub.waitMinutes
+          : 0;
+        const summaryLabel = sub?.isCycle
+          ? 'Cycle detected'
+          : sub?.isMissing || !sub
+            ? 'Unlinked'
+            : `${sub.stepCount} steps · ${formatMinutes(leadMins)}`;
+
+        return (
+          <div
+            className="w-full h-full rounded-xl plx-glass overflow-hidden flex flex-col justify-between px-3.5 py-2 transition-all relative"
+            style={{
+              backgroundColor: 'var(--m-shape-bg)',
+              borderColor,
+              borderWidth: `${strokeThickness}px`,
+              boxShadow: glowShadow,
+            }}
+          >
+            {/* Inner Call-Activity double hairline */}
+            <div
+              className="pointer-events-none absolute inset-[3px] rounded-[9px] border opacity-55"
+              style={{ borderColor }}
+            />
+            {/* Left Lane Accent Hairline */}
+            <div
+              className="absolute left-0 top-0 bottom-0 w-1.5"
+              style={{ backgroundColor: effectiveFriction ? 'var(--prism-danger)' : laneColor }}
+            />
+
+            {/* Top Row: Nested icon + Title */}
+            <div className="relative z-10 flex items-center gap-2.5 pl-1 pr-6 min-w-0">
+              <span
+                className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 border border-[var(--plx-border)] bg-[var(--plx-card-header)]"
+                title="Collapsed Sub-Process (double-click or [+] to open)"
+              >
+                <Layers className="w-3.5 h-3.5" style={{ color: laneColor }} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="font-display font-bold text-[14.5px] text-[var(--plx-text)] leading-tight text-left truncate">
+                  {node.title || sub?.childMapTitle || 'Sub-Process'}
+                </div>
+              </div>
+              {effectiveFriction && (
+                <span
+                  className="inline-flex items-center gap-0.5 tabular-nums-mono text-[9.5px] font-semibold uppercase px-1.5 py-0.5 rounded shrink-0"
+                  style={{
+                    color: 'var(--prism-danger)',
+                    backgroundColor: 'rgba(244, 63, 94, 0.16)',
+                  }}
+                >
+                  <AlertTriangle className="w-2.5 h-2.5" />
+                  <span>{sub?.frictionCount ? `${sub.frictionCount}F` : node.frictionSeverity}</span>
+                </span>
+              )}
+            </div>
+
+            {/* Bottom Row: Territory Deviation Bar + Compact Step/Lead Pill + [+] Expand Badge */}
+            <div className="relative z-10 flex items-center justify-between gap-2 pl-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border bg-[var(--plx-bg)]/70 tabular-nums-mono text-[8.5px] tracking-[0.06em] uppercase shrink-0"
+                  style={{
+                    borderColor: deviatesOutsideLane
+                      ? 'var(--prism-warning)'
+                      : 'var(--plx-border)',
+                  }}
+                  title={
+                    deviatesOutsideLane
+                      ? 'Sub-process crosses outside this box’s territory'
+                      : 'Territories visited inside sub-process'
+                  }
+                >
+                  <span
+                    style={{
+                      color: hasExt ? 'var(--prism-secondary)' : 'var(--plx-text-muted)',
+                      opacity: hasExt ? 1 : 0.3,
+                      fontWeight: hasExt ? 700 : 400,
+                    }}
+                  >
+                    EXT
+                  </span>
+                  <span className="opacity-30">·</span>
+                  <span
+                    style={{
+                      color: hasSpine ? 'var(--prism-tertiary)' : 'var(--plx-text-muted)',
+                      opacity: hasSpine ? 1 : 0.3,
+                      fontWeight: hasSpine ? 700 : 400,
+                    }}
+                  >
+                    SPN
+                  </span>
+                  <span className="opacity-30">·</span>
+                  <span
+                    style={{
+                      color: hasInt ? 'var(--prism-primary)' : 'var(--plx-text-muted)',
+                      opacity: hasInt ? 1 : 0.3,
+                      fontWeight: hasInt ? 700 : 400,
+                    }}
+                  >
+                    INT
+                  </span>
+                </div>
+
+                <span
+                  className="tabular-nums-mono text-[10px] truncate"
+                  style={{
+                    color:
+                      sub?.isCycle || sub?.isMissing
+                        ? 'var(--prism-danger)'
+                        : 'var(--plx-text-muted)',
+                  }}
+                >
+                  {summaryLabel}
+                </span>
+              </div>
+
+              {onOpenSubProcess && !storyMode && (
+                <button
+                  type="button"
+                  data-testid="subprocess-open-badge"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSubProcess(node.id);
+                  }}
+                  title="Open nested sub-process window"
+                  className="h-5 px-1.5 rounded border flex items-center gap-0.5 tabular-nums-mono text-[9.5px] font-bold transition-colors hover:brightness-110 shrink-0"
+                  style={{
+                    borderColor: 'var(--prism-primary)',
+                    color: 'var(--prism-primary)',
+                    backgroundColor: 'var(--plx-surface)',
+                  }}
+                >
+                  <Plus className="w-2.5 h-2.5" strokeWidth={2.5} />
+                  <span>Open</span>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Subtle Hover Owner / System Peek Pill (keeps resting overview cards crisp & clean) */}
       {!isDragging && !storyMode && (node.owner || node.systems.length > 0) && (

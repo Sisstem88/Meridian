@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ProcessMap, SelectionTarget } from '../../types/process';
 
 interface UseCanvasKeyboardOptions {
+  disabledRef?: React.MutableRefObject<boolean>;
   readOnlyRef: React.MutableRefObject<boolean>;
   storyModeRef: React.MutableRefObject<boolean>;
   mapRef: React.MutableRefObject<ProcessMap>;
@@ -29,6 +30,7 @@ interface UseCanvasKeyboardOptions {
  * callback references fresh across renders without re-subscribing DOM listeners.
  */
 export function useCanvasKeyboard({
+  disabledRef,
   readOnlyRef,
   storyModeRef,
   mapRef,
@@ -80,6 +82,7 @@ export function useCanvasKeyboard({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (disabledRef?.current) return;
       const target = e.target as HTMLElement | null;
       const inInput =
         !target ||

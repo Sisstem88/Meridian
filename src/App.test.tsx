@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { SAMPLE_MAPS } from './data/sampleMaps';
 import { App } from './App';
 
@@ -39,9 +39,11 @@ describe('Meridian Item 1 — Drag Undo & Dynamic World Bounds Integration', () 
     expect(edgeSvg?.getAttribute('width')).toBe('4800');
     expect(edgeSvg?.getAttribute('height')).toBe('5200');
 
-    // Confirm floating top-right Connect/Snap/Undo pill and interfering centre header/shortcut pills were removed
+    // Confirm floating top-right Connect pill and interfering centre header/shortcut pills were removed,
+    // while Header Undo/Redo buttons are present and initially disabled
     expect(screen.queryByTitle('Connect Mode: click two shapes to wire a connection')).toBeNull();
-    expect(screen.queryByTitle('Undo (Ctrl+Z)')).toBeNull();
+    expect((screen.getByTitle('Undo (Ctrl+Z)') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTitle('Redo (Ctrl+Y)') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText('← External')).toBeNull();
     expect(screen.queryByText('Del Delete')).toBeNull();
 
@@ -96,7 +98,11 @@ describe('Meridian Item 1 — Drag Undo & Dynamic World Bounds Integration', () 
       new PointerEvent('pointerup', { bubbles: true, clientX: 660, clientY: 300, button: 0 })
     );
 
-    // Selecting the node opens NodeInspector on the right, shifting Internal watermark clear of it
+    // Moving a shape must NOT pop open the Inspector menu (Internal watermark stays at 20px)
+    expect(intWatermark.style.right).toBe('20px');
+
+    // Double-clicking a shape opens NodeInspector on the right, shifting Internal watermark clear of it
+    fireEvent.doubleClick(nodeEl);
     expect(intWatermark.style.right).toBe('376px');
 
     const draggedTransform = nodeEl.style.transform;
@@ -170,14 +176,7 @@ describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
     expect(container.querySelectorAll('[data-node-id]').length).toBe(initialCount);
 
     // Clicking Delete while focused inside an input inside NodeInspector must NOT delete node
-    fireEvent(
-      firstNodeEl,
-      new PointerEvent('pointerdown', { bubbles: true, clientX: 300, clientY: 300, button: 0 })
-    );
-    fireEvent(
-      window,
-      new PointerEvent('pointerup', { bubbles: true, clientX: 300, clientY: 300, button: 0 })
-    );
+    fireEvent.doubleClick(firstNodeEl);
     const titleInput = screen.getByDisplayValue(SAMPLE_MAPS[0].nodes[1].title) as HTMLInputElement;
     titleInput.focus();
     fireEvent.keyDown(titleInput, { key: 'Delete' });
@@ -199,6 +198,9 @@ describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
     expect(healthyEl.style.opacity).toBe('1');
 
     // Zoom shortcuts +, -, 0 — also verify initial Zoom-to-Fit stays readable (>= 65% on 744px desktop pane)
+    // and keeps the Meridian balance line centred horizontally (translate3d(0px, ...))
+    const stage = screen.getByTestId('meridian-stage') as HTMLElement;
+    expect(stage.style.transform).toContain('translate3d(0px,');
     const zoomDisplay = screen.getByTitle('Zoom in').previousElementSibling as HTMLElement;
     const startZoom = Number(zoomDisplay.textContent?.replace('%', ''));
     expect(startZoom).toBeGreaterThanOrEqual(65);
@@ -210,6 +212,14 @@ describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
     expect(zoomDisplay.textContent).toBe(`${Math.min(160, startZoom + 10)}%`);
     fireEvent.keyDown(document.body, { key: '0' });
     expect(zoomDisplay.textContent).toBe(`${startZoom}%`);
+    expect(stage.style.transform).toContain('translate3d(0px,');
+
+    // Create a new asymmetric map (starts with 1 Internal shape) and verify Zoom to Fit still centres Meridian
+    fireEvent.click(screen.getByText('Workspace'));
+    fireEvent.click(screen.getByText('Maps Vault'));
+    fireEvent.click(screen.getByRole('button', { name: 'New' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom to Fit' }));
+    expect(screen.getByTestId('meridian-stage').style.transform).toContain('translate3d(0px,');
   });
 
   it('renders BPMN Event rings, Gateway symbols, Task icons, and Inspector subtype pickers cleanly', () => {
@@ -223,35 +233,21 @@ describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
     expect(container.querySelector('#meridian-msg-start')).not.toBeNull();
     expect(container.querySelector('#meridian-msg-end')).not.toBeNull();
 
-    // Selecting Gateway opens BPMN Gateway Logic picker (XOR / AND / OR) & renders label cleanly in outside pill
+    // Double-clicking Gateway opens BPMN Gateway Logic picker (XOR / AND / OR) & renders label cleanly in outside pill
     const gateNode = container.querySelector('[data-node-id="kyc-gate"]') as HTMLElement;
     expect(gateNode).not.toBeNull();
     expect(gateNode.querySelector('[data-testid="gateway-label-pill"]')?.textContent).toBe(
       'EDD Triggered?'
     );
-    fireEvent(
-      gateNode,
-      new PointerEvent('pointerdown', { bubbles: true, clientX: 300, clientY: 300, button: 0 })
-    );
-    fireEvent(
-      window,
-      new PointerEvent('pointerup', { bubbles: true, clientX: 300, clientY: 300, button: 0 })
-    );
+    fireEvent.doubleClick(gateNode);
 
     const andBtn = screen.getByRole('button', { name: 'AND (+)' });
     fireEvent.click(andBtn);
     expect(andBtn.style.color).toBe('var(--prism-primary)');
 
-    // Selecting Start Event opens BPMN Event Ring & Trigger Symbol pickers
+    // Double-clicking Start Event opens BPMN Event Ring & Trigger Symbol pickers
     const startNode = container.querySelector('[data-node-id="kyc-start"]') as HTMLElement;
-    fireEvent(
-      startNode,
-      new PointerEvent('pointerdown', { bubbles: true, clientX: 300, clientY: 100, button: 0 })
-    );
-    fireEvent(
-      window,
-      new PointerEvent('pointerup', { bubbles: true, clientX: 300, clientY: 100, button: 0 })
-    );
+    fireEvent.doubleClick(startNode);
     const timerBtn = screen.getByRole('button', { name: 'Timer' });
     fireEvent.click(timerBtn);
     expect(timerBtn.style.color).toBe('var(--prism-primary)');
@@ -267,18 +263,19 @@ describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
     expect(screen.getByText('Export BPMN 2.0 XML (.bpmn)')).toBeTruthy();
     expect(screen.getByText('Copy Offline MCP Config')).toBeTruthy();
 
-    // Switch to Walkthrough mode and confirm BPMN labels (e.g. Event / Task / Gateway) rather than legacy Milestone label
+    // Switch to Walkthrough mode and confirm BPMN labels (e.g. Event / Task / Gateway) in Details rather than legacy Milestone label
     fireEvent.click(screen.getByText('Walkthrough'));
     expect(screen.queryByText(/Milestone/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Details/i }));
     expect(screen.getByText(/Event/)).toBeTruthy();
   });
 
-  it('opens Side-by-Side As-Is / To-Be Studio with linked dual territories and savings delta', () => {
+  it('opens Side-by-Side As-Is / To-Be Studio with linked dual territories and savings delta', async () => {
     render(<App />);
 
     // Open As-Is / To-Be tab from PROC-01 (which has child PROC-01-TOBE in SAMPLE_MAPS)
     fireEvent.click(screen.getByText('As-Is / To-Be'));
-    expect(screen.getByTestId('compare-pane-asis')).toBeTruthy();
+    expect(await screen.findByTestId('compare-pane-asis')).toBeTruthy();
     expect(screen.getByTestId('compare-pane-tobe')).toBeTruthy();
     expect(screen.getByTestId('compare-lead-delta')).toBeTruthy();
 
@@ -304,5 +301,135 @@ describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
     expect(lockBanner).toBeTruthy();
     fireEvent.click(screen.getByText('Re-open as Draft'));
     expect(screen.queryByTestId('approved-softlock-banner')).toBeNull();
+  });
+
+  it('creates a collapsed Sub-Process without auto-connecting, lets shapes move freely inside the floating sub-process view, drills down with breadcrumbs, and expands inside Flow Audit', () => {
+    const { container } = render(<App />);
+    const initialEdgeCount = SAMPLE_MAPS[0].edges.length;
+
+    // Add a Sub-Process shape from + Add Shape -> must NOT auto-connect an edge
+    fireEvent.click(screen.getByText('Add Shape'));
+    fireEvent.click(screen.getByText('Sub-Process [+]'));
+    const edgePathsAfterAdd = container.querySelectorAll('[data-edge-id]');
+    expect(edgePathsAfterAdd.length).toBe(initialEdgeCount);
+
+    // Collapsed card shows rolled-up step count & lead time + Open badge
+    expect(screen.getByText('3 steps · 15m')).toBeTruthy();
+    const openBadge = screen.getByTestId('subprocess-open-badge');
+    fireEvent.click(openBadge);
+
+    // Floating sub-canvas window opens
+    const floatingWindow = screen.getByTestId('subprocess-floating-window');
+    expect(floatingWindow).toBeTruthy();
+
+    // Quick Add a Task inside the floating sub-process window -> must NOT auto-connect an edge
+    const subEdgePathsBefore = floatingWindow.querySelectorAll('[data-edge-id]').length;
+    fireEvent.click(within(floatingWindow).getByRole('button', { name: 'Task' }));
+    const subEdgePathsAfter = floatingWindow.querySelectorAll('[data-edge-id]').length;
+    expect(subEdgePathsAfter).toBe(subEdgePathsBefore);
+
+    // Drag a shape inside the floating sub-process window -> coordinates must move freely
+    const subNodes = floatingWindow.querySelectorAll('[data-node-id]');
+    const newTaskEl = subNodes[subNodes.length - 1] as HTMLElement;
+    const beforeTransform = newTaskEl.style.transform;
+    fireEvent(
+      newTaskEl,
+      new PointerEvent('pointerdown', { bubbles: true, clientX: 400, clientY: 300, button: 0 })
+    );
+    fireEvent(
+      window,
+      new PointerEvent('pointermove', { bubbles: true, clientX: 540, clientY: 390, button: 0 })
+    );
+    fireEvent(
+      window,
+      new PointerEvent('pointerup', { bubbles: true, clientX: 540, clientY: 390, button: 0 })
+    );
+    expect(newTaskEl.style.transform).not.toBe(beforeTransform);
+
+    // Drill down into child map & verify breadcrumb navigation back to PROC-01
+    fireEvent.click(screen.getByTestId('subprocess-drilldown-btn'));
+    expect(screen.queryByTestId('subprocess-floating-window')).toBeNull();
+    const breadcrumbs = screen.getByTestId('drill-breadcrumbs');
+    expect(breadcrumbs.textContent).toContain('PROC-01');
+
+    // Navigate back to parent PROC-01 via breadcrumb
+    fireEvent.click(breadcrumbs.querySelector('button')!);
+    expect(screen.queryByTestId('drill-breadcrumbs')).toBeNull();
+
+    // Switch to Flow Audit and expand the nested sub-process row inline
+    fireEvent.click(screen.getByText('Flow Audit'));
+    fireEvent.click(screen.getByTitle('Expand nested sub-process stages'));
+    expect(screen.getAllByTestId('audit-sub-row').length).toBe(4);
+  });
+
+  it('supports Header Undo/Redo buttons, SubProcessModal Esc close, Event/Data Object Quick Add, and contained Inspector editing', () => {
+    const { container } = render(<App />);
+    const undoBtn = screen.getByTitle('Undo (Ctrl+Z)') as HTMLButtonElement;
+    const redoBtn = screen.getByTitle('Redo (Ctrl+Y)') as HTMLButtonElement;
+    expect(undoBtn.disabled).toBe(true);
+    expect(redoBtn.disabled).toBe(true);
+
+    // Add a Task stage via Header Add Shape -> Undo button activates
+    const initialNodeCount = container.querySelectorAll('[data-node-id]').length;
+    fireEvent.click(screen.getByText('Add Shape'));
+    fireEvent.click(screen.getByText('BPMN Task Stage'));
+    expect(container.querySelectorAll('[data-node-id]').length).toBe(initialNodeCount + 1);
+    expect(undoBtn.disabled).toBe(false);
+
+    // Clicking Header Undo removes the added shape and enables Redo
+    fireEvent.click(undoBtn);
+    expect(container.querySelectorAll('[data-node-id]').length).toBe(initialNodeCount);
+    expect(redoBtn.disabled).toBe(false);
+
+    // Clicking Header Redo restores the added shape
+    fireEvent.click(redoBtn);
+    expect(container.querySelectorAll('[data-node-id]').length).toBe(initialNodeCount + 1);
+
+    // Add a Sub-Process and open the floating SubProcessModal
+    fireEvent.click(screen.getByText('Add Shape'));
+    fireEvent.click(screen.getByText('Sub-Process [+]'));
+    fireEvent.click(screen.getByTestId('subprocess-open-badge'));
+    const floatingWindow = screen.getByTestId('subprocess-floating-window');
+    expect(floatingWindow).toBeTruthy();
+
+    // Quick Add Event & Data Object inside SubProcessModal
+    const subCountBefore = floatingWindow.querySelectorAll('[data-node-id]').length;
+    fireEvent.click(within(floatingWindow).getByRole('button', { name: 'Event' }));
+    expect(floatingWindow.querySelectorAll('[data-node-id]').length).toBe(subCountBefore + 1);
+    expect(within(floatingWindow).getByText('Event Trigger')).toBeTruthy();
+
+    fireEvent.click(within(floatingWindow).getByRole('button', { name: 'Data Object' }));
+    expect(floatingWindow.querySelectorAll('[data-node-id]').length).toBe(subCountBefore + 2);
+    expect(within(floatingWindow).getByText('Data Artefact')).toBeTruthy();
+
+    // Click an edge inside SubProcessModal to open its contained Edge Inspector & edit its label
+    const subEdgeHit = floatingWindow.querySelector('[data-edge-id] path.pointer-events-auto') as Element;
+    expect(subEdgeHit).not.toBeNull();
+    fireEvent.click(subEdgeHit);
+    expect(within(floatingWindow).getByText('Flow Connection')).toBeTruthy();
+    const edgeLabelInput = within(floatingWindow).getByDisplayValue('Enter') as HTMLInputElement;
+    fireEvent.change(edgeLabelInput, { target: { value: 'Escalate Handover' } });
+    expect(within(floatingWindow).getByText('Escalate Handover')).toBeTruthy();
+
+    // Double-click a stage inside SubProcessModal to edit it in the contained Stage Inspector
+    const subStepNode = within(floatingWindow)
+      .getByText('Core Sub-Process Step')
+      .closest('[data-node-id]') as HTMLElement;
+    fireEvent.doubleClick(subStepNode);
+    const stageTitleInput = within(floatingWindow).getByDisplayValue(
+      'Core Sub-Process Step'
+    ) as HTMLInputElement;
+    fireEvent.change(stageTitleInput, { target: { value: 'Verified Sub-Step' } });
+    expect(within(floatingWindow).getByText('Verified Sub-Step')).toBeTruthy();
+
+    // Pressing Escape while focus is inside an input does NOT close the SubProcessModal
+    stageTitleInput.focus();
+    fireEvent.keyDown(stageTitleInput, { key: 'Escape' });
+    expect(screen.getByTestId('subprocess-floating-window')).toBeTruthy();
+
+    // Pressing Escape outside inputs closes the SubProcessModal cleanly
+    stageTitleInput.blur();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('subprocess-floating-window')).toBeNull();
   });
 });
