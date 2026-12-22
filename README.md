@@ -6,7 +6,7 @@
 
 **Process mapping designed around a single truth: the straighter your workflow, the more efficient it is.**
 
-[Website](https://anxand.github.io/Meridian/) &middot; [Live Web App](https://anxand.github.io/Meridian/app/) &middot; [Releases](https://github.com/AnxAnd/Meridian/releases) &middot; [Quick Start](#quick-start) &middot; [Licence](LICENSE)
+[Website](https://sisstem88.github.io/Meridian/) &middot; [Live Web App](https://sisstem88.github.io/Meridian/app/) &middot; [Releases](https://github.com/Sisstem88/Meridian/releases) &middot; [Quick Start](#quick-start) &middot; [Licence](LICENSE)
 
 </div>
 
@@ -47,12 +47,12 @@ Meridian runs locally on your machine with no backend, no accounts, no cloud sto
 ## Quick Start
 
 ### Browser (Zero Install)
-Launch the **[Live Web App](https://anxand.github.io/Meridian/app/)** directly in your browser (`IndexedDB` + `localStorage` with `ErrorBoundary` emergency JSON backup).
+Launch the **[Live Web App](https://sisstem88.github.io/Meridian/app/)** directly in your browser (`IndexedDB` + `localStorage` with `ErrorBoundary` emergency JSON backup).
 
 ### Local Source & Offline MCP
 
 ```bash
-git clone https://github.com/AnxAnd/Meridian.git
+git clone https://github.com/Sisstem88/Meridian.git
 cd Meridian
 npm install
 
