@@ -65,4 +65,4 @@ npm run dev     # Start local dev server with workspace sync (http://localhost:5
 
 ## Licence
 
-Released under the [MIT Licence](LICENSE). Includes the MIT-licensed [`dictionary-of-colour-combinations`](https://github.com/mattdesl/dictionary-of-colour-combinations) dataset for the Sanzo Wada Colour Engine.
+Released under the [GNU General Public License v3.0](LICENSE). Includes the MIT-licensed [`dictionary-of-colour-combinations`](https://github.com/mattdesl/dictionary-of-colour-combinations) dataset for the Sanzo Wada Colour Engine.

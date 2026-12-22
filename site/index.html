@@ -26,6 +26,7 @@
       "applicationCategory": "BusinessApplication",
       "operatingSystem": "Web, Linux, macOS, Windows",
       "softwareVersion": "1.0.0",
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
       "url": "https://sisstem88.github.io/Meridian/",
       "downloadUrl": "https://github.com/Sisstem88/Meridian",
       "author": {
@@ -876,13 +877,15 @@
 
         <!-- Right Column: Eyebrow, Cipher Title, Subtitle & Quick Start Switcher -->
         <div>
-          <p class="hero-eyebrow">
-            VERTICAL-SPINE PROCESS MAPPING &amp; ECONOMICS &middot; v1.0.0
+          <p class="hero-eyebrow"
+             data-cipher="VERTICAL-SPINE PROCESS MAPPING &amp; ECONOMICS · v1.0.0 · GPLv3"
+             data-cipher-duration="760">
+            VERTICAL-SPINE PROCESS MAPPING &amp; ECONOMICS &middot; v1.0.0 &middot; GPLv3
           </p>
 
           <h1 id="hero-title"
               data-cipher="Meridian"
-              data-cipher-duration="620"
+              data-cipher-duration="780"
               aria-label="Meridian"
               class="hero-title">
             Meridian
@@ -926,7 +929,7 @@
                 <button type="button" id="copy-cmd-btn" class="copy-cmd-btn">Copy</button>
               </div>
               <p class="setup-requirements">
-                Local-first architecture &middot; No backend, no accounts, no cloud storage, and no tracking.
+                Open source (GPLv3) &middot; Local-first architecture &middot; No backend, no accounts, no cloud storage, and no tracking.
               </p>
             </div>
           </div>
@@ -942,8 +945,12 @@
           <span class="placeholder-territory left" aria-hidden="true">External</span>
           <span class="placeholder-territory right" aria-hidden="true">Internal</span>
           <div class="placeholder-badge">
-            <p class="placeholder-eyebrow">Screenshot Placeholder</p>
-            <h2 class="placeholder-title">Live Meridian Canvas Capture</h2>
+            <p class="placeholder-eyebrow"
+               data-cipher="Screenshot Placeholder"
+               data-cipher-duration="640">Screenshot Placeholder</p>
+            <h2 class="placeholder-title"
+                data-cipher="Live Meridian Canvas Capture"
+                data-cipher-duration="740">Live Meridian Canvas Capture</h2>
             <p class="placeholder-copy">
               Reserved for an annotated desktop screenshot of The Spine, nested Sub-Process window, and As-Is vs To-Be Compare Studio once production captures are ready.
             </p>
@@ -952,13 +959,17 @@
 
         <div class="preview-caption-row">
           <div>
-            <p class="note-eyebrow">WHY A SINGLE SPINE</p>
+            <p class="note-eyebrow"
+               data-cipher="WHY A SINGLE SPINE"
+               data-cipher-duration="640">WHY A SINGLE SPINE</p>
             <p class="note-body">
               Messy processes behave like winding rivers—sprawling across wide swimlanes into slow detours where handoffs get lost. The closer your steps stay to the centre line, the faster and cleaner the work moves.
             </p>
           </div>
           <div>
-            <p class="note-eyebrow">LOCAL-FIRST ARCHITECTURE</p>
+            <p class="note-eyebrow"
+               data-cipher="LOCAL-FIRST ARCHITECTURE"
+               data-cipher-duration="640">LOCAL-FIRST ARCHITECTURE</p>
             <p class="note-body">
               Meridian runs locally on your machine with no backend, no accounts, no cloud storage, and no tracking. Your process maps, operational figures, and themes stay completely on your device until you choose to export them.
             </p>
@@ -1093,7 +1104,7 @@
       </a>
 
       <div class="footer-right">
-        <span>MIT Licence &middot; Zero-backend process intelligence</span>
+        <span>GPLv3 &middot; Zero-backend process intelligence</span>
         <span aria-hidden="true" class="setup-sep">&middot;</span>
         <a href="mailto:sisstem88@gmail.com" class="footer-github-link">sisstem88@gmail.com</a>
         <span aria-hidden="true" class="setup-sep">&middot;</span>
@@ -1292,7 +1303,7 @@
               }
             });
           },
-          { threshold: 0.25 }
+          { threshold: 0.1 }
         );
 
         cipherHeadings.forEach(function (heading) {
