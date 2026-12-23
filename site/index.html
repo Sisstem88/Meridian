@@ -14,9 +14,13 @@
   <meta property="og:description" content="Process mapping designed around a single truth: the straighter your workflow, the more efficient it is." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://sisstem88.github.io/Meridian/" />
-  <meta name="twitter:card" content="summary" />
+  <meta property="og:image" content="https://sisstem88.github.io/Meridian/assets/meridian-preview.png" />
+  <meta property="og:image:width" content="1440" />
+  <meta property="og:image:height" content="900" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Meridian — Vertical-Spine Process Mapping &amp; Economics" />
   <meta name="twitter:description" content="Process mapping designed around a single truth: the straighter your workflow, the more efficient it is." />
+  <meta name="twitter:image" content="https://sisstem88.github.io/Meridian/assets/meridian-preview.png" />
 
   <script type="application/ld+json">
     {
@@ -29,6 +33,7 @@
       "license": "https://www.gnu.org/licenses/gpl-3.0.html",
       "url": "https://sisstem88.github.io/Meridian/",
       "downloadUrl": "https://github.com/Sisstem88/Meridian",
+      "image": "https://sisstem88.github.io/Meridian/assets/meridian-preview.png",
       "author": {
         "@type": "Person",
         "name": "James Edwards",
@@ -513,89 +518,17 @@
       border-bottom: 1px solid var(--border-hairline);
     }
 
-    /* Architectural Screenshot Placeholder */
-    .preview-placeholder {
-      position: relative;
-      aspect-ratio: 16 / 9;
-      border: 1px dashed #B9C0CA;
+    .preview-frame {
+      border: 1px solid var(--border-hairline);
       border-radius: 4px;
       overflow: hidden;
-      background-color: #0E141D;
-      background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
-      background-size: 24px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 32px;
+      background-color: #111315;
     }
 
-    .preview-placeholder::before {
-      content: '';
-      position: absolute;
-      left: 0;
-      top: 0;
-      bottom: 0;
-      width: 50%;
-      background-color: rgba(0, 0, 0, 0.28);
-      border-right: 2px solid rgba(148, 163, 184, 0.55);
-      pointer-events: none;
-    }
-
-    .placeholder-territory {
-      position: absolute;
-      top: 50%;
-      transform: translateY(-50%);
-      font-family: var(--font-display);
-      font-size: 0.75rem;
-      font-weight: 700;
-      letter-spacing: 0.38em;
-      text-transform: uppercase;
-      color: rgba(148, 163, 184, 0.24);
-      pointer-events: none;
-    }
-
-    .placeholder-territory.left {
-      left: 24px;
-    }
-
-    .placeholder-territory.right {
-      right: 24px;
-    }
-
-    .placeholder-badge {
-      position: relative;
-      z-index: 1;
-      max-width: 440px;
-      padding: 20px 24px;
-      border-radius: 8px;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background-color: rgba(17, 24, 39, 0.88);
-      backdrop-filter: blur(8px);
-      color: #F8FAFC;
-    }
-
-    .placeholder-eyebrow {
-      font-family: var(--font-mono);
-      font-size: 0.6875rem;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: #38BDF8;
-      margin-bottom: 8px;
-    }
-
-    .placeholder-title {
-      font-family: var(--font-display);
-      font-size: 1.05rem;
-      font-weight: 700;
-      margin-bottom: 6px;
-    }
-
-    .placeholder-copy {
-      font-family: var(--font-sans);
-      font-size: 0.825rem;
-      line-height: 1.5;
-      color: #94A3B8;
+    .preview-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
     }
 
     .preview-caption-row {
@@ -970,23 +903,15 @@
       </section>
 
       <!-- =================================================================== -->
-      <!-- 2B. APPLICATION PREVIEW PLACEHOLDER & CORE PREMISE                  -->
+      <!-- 2B. APPLICATION SCREENSHOT & CORE PREMISE                           -->
       <!-- =================================================================== -->
       <section aria-label="Application preview" class="preview-section">
-        <div class="preview-placeholder" role="img" aria-label="Screenshot placeholder for the live Meridian Spine canvas">
-          <span class="placeholder-territory left" aria-hidden="true">External</span>
-          <span class="placeholder-territory right" aria-hidden="true">Internal</span>
-          <div class="placeholder-badge">
-            <p class="placeholder-eyebrow"
-               data-cipher="Screenshot Placeholder"
-               data-cipher-duration="640">Screenshot Placeholder</p>
-            <h2 class="placeholder-title"
-                data-cipher="Live Meridian Canvas Capture"
-                data-cipher-duration="740">Live Meridian Canvas Capture</h2>
-            <p class="placeholder-copy">
-              Reserved for an annotated desktop screenshot of The Spine, nested Sub-Process window, and As-Is vs To-Be Compare Studio once production captures are ready.
-            </p>
-          </div>
+        <div class="preview-frame">
+          <img src="./assets/meridian-preview.png"
+               alt="Meridian vertical-spine process canvas in Monochrome Slate showing External and Internal territories across the central spine"
+               width="1440"
+               height="900"
+               loading="eager" />
         </div>
 
         <div class="preview-caption-row">
