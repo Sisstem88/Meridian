@@ -6,7 +6,7 @@
 
 **Process mapping designed around a single truth: the straighter your workflow, the more efficient it is.**
 
-[Website](https://sisstem88.github.io/Meridian/) &middot; [Live Web App](https://sisstem88.github.io/Meridian/app/) &middot; [Releases](https://github.com/Sisstem88/Meridian/releases) &middot; [Quick Start](#quick-start) &middot; [Licence](LICENSE)
+[Website](https://sisstem88.github.io/Meridian/) &middot; [Live Web App](https://sisstem88.github.io/Meridian/app/) &middot; [Releases](https://github.com/Sisstem88/Meridian/releases) &middot; [Changelog](CHANGELOG.md) &middot; [Architecture](docs/ARCHITECTURE.md) &middot; [Contributing](CONTRIBUTING.md) &middot; [Security](SECURITY.md) &middot; [Licence](LICENSE)
 
 </div>
 

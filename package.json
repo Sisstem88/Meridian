@@ -1,5 +1,7 @@
 {
   "name": "meridian",
+  "description": "Zero-backend, local-first vertical-spine process mapping and operational economics studio.",
+  "repository": "https://github.com/Sisstem88/Meridian",
   "license": "GPL-3.0",
   "private": true,
   "version": "1.0.0",
