@@ -11,6 +11,7 @@
     "dev:desktop": "tauri dev",
     "build": "tsc && vite build && npm run mcp:build",
     "build:desktop": "tauri build",
+    "tauri": "tauri",
     "preview": "vite preview",
     "test": "vitest run",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
