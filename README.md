@@ -46,19 +46,25 @@ Meridian runs locally on your machine with no backend, no accounts, no cloud sto
 
 ## Quick Start
 
-### Browser (Zero Install)
+### Native Desktop App (Recommended for Offline Work)
+Download the installer for **macOS** (`.dmg`), **Windows** (`.exe` / `.msi`), or **Linux** (`.AppImage` / `.deb` / `.rpm`) from **[GitHub Releases](https://github.com/Sisstem88/Meridian/releases)**.
+
+### Browser Web App (Zero Install)
 Launch the **[Live Web App](https://sisstem88.github.io/Meridian/app/)** directly in your browser (`IndexedDB` + `localStorage` with `ErrorBoundary` emergency JSON backup).
 
-### Local Source & Offline MCP
+### Local Source, Desktop Dev & Offline MCP
 
 ```bash
 git clone https://github.com/Sisstem88/Meridian.git
 cd Meridian
 npm install
 
-npm test        # Run Vitest suite (16 suites, 59 tests)
-npm run build   # Typecheck + Vite bundle + offline MCP build
-npm run dev     # Start local dev server with workspace sync (http://localhost:5173)
+npm test             # Run Vitest suite (16 suites, 59 tests)
+npm run test:rust    # Run Tauri Rust tests
+npm run dev          # Start web dev server with workspace sync (http://localhost:5173)
+npm run dev:desktop  # Launch native Tauri desktop app in dev mode
+npm run build        # Typecheck + Vite web bundle + offline MCP build
+npm run build:desktop # Package native desktop installers (.dmg / .exe / .AppImage)
 ```
 
 ---

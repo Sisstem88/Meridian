@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { createMemoryWorkspaceStore, handleMcpJsonRpc } from './meridianMcpCore';
+import { SAMPLE_MAPS } from '../data/sampleMaps';
+import {
+  createDefaultWorkspaceSnapshot,
+  createMemoryWorkspaceStore,
+  handleMcpJsonRpc,
+} from './meridianMcpCore';
 
 describe('Offline Meridian MCP Server — JSON-RPC tools & resources', () => {
-  it('responds to initialize, tools/list, and resources/list cleanly over offline JSON-RPC', () => {
-    const store = createMemoryWorkspaceStore();
+  it('starts default workspace snapshot completely clean without mock flows and responds over offline JSON-RPC', () => {
+    const emptySnapshot = createDefaultWorkspaceSnapshot();
+    expect(emptySnapshot.maps).toHaveLength(1);
+    expect(emptySnapshot.maps[0].nodes).toEqual([]);
+    expect(emptySnapshot.maps[0].edges).toEqual([]);
+
+    const store = createMemoryWorkspaceStore(emptySnapshot);
     const init = handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, store)!;
     expect((init.result as { serverInfo: { name: string } }).serverInfo.name).toBe('meridian-mcp');
 
@@ -20,7 +30,12 @@ describe('Offline Meridian MCP Server — JSON-RPC tools & resources', () => {
   });
 
   it('creates an offline SOP map, edits stages, runs analytics, compares scenarios, and exports Mermaid/BPMN/HTML', () => {
-    const store = createMemoryWorkspaceStore();
+    const store = createMemoryWorkspaceStore({
+      version: 1,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      activeMapId: SAMPLE_MAPS[0].id,
+      maps: SAMPLE_MAPS,
+    });
 
     // 1. Offline SOP text -> laid-out map
     const createdRes = handleMcpJsonRpc(

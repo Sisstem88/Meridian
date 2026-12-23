@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
+import { SAMPLE_MAPS } from '../data/sampleMaps';
+import { STORAGE_KEYS } from './persistence';
 import { useMeridianStore } from './useMeridianStore';
 
 describe('useMeridianStore — per-map undo, coalesced typing & storage error surfacing', () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem(STORAGE_KEYS.maps, JSON.stringify(SAMPLE_MAPS));
+    localStorage.setItem(STORAGE_KEYS.activeMapId, SAMPLE_MAPS[0].id);
     vi.useFakeTimers();
   });
 

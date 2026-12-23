@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { SAMPLE_MAPS } from './data/sampleMaps';
+import { STORAGE_KEYS } from './store/persistence';
 import { App } from './App';
 
 if (typeof window !== 'undefined' && !window.PointerEvent) {
@@ -12,6 +13,8 @@ if (typeof window !== 'undefined' && !window.PointerEvent) {
 describe('Meridian Item 1 — Drag Undo & Dynamic World Bounds Integration', () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem(STORAGE_KEYS.maps, JSON.stringify(SAMPLE_MAPS));
+    localStorage.setItem(STORAGE_KEYS.activeMapId, SAMPLE_MAPS[0].id);
     Element.prototype.getBoundingClientRect = () =>
       ({
         left: 0,
@@ -28,6 +31,16 @@ describe('Meridian Item 1 — Drag Undo & Dynamic World Bounds Integration', () 
 
   afterEach(() => {
     cleanup();
+  });
+
+  it('starts completely clean with zero mock nodes or flows when storage is empty', () => {
+    localStorage.clear();
+    const { container } = render(<App />);
+
+    expect(container.querySelectorAll('[data-node-id]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-edge-id]')).toHaveLength(0);
+    expect(screen.getByTestId('header-map-switcher').textContent).toContain('Untitled Process');
+    expect(screen.getByTestId('empty-canvas-prompt')).toBeTruthy();
   });
 
   it('renders FlowEdgeLayer SVG with non-zero bounds and restores exact pre-drag coordinates on Undo', () => {
@@ -130,6 +143,8 @@ describe('Meridian Item 1 — Drag Undo & Dynamic World Bounds Integration', () 
 describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem(STORAGE_KEYS.maps, JSON.stringify(SAMPLE_MAPS));
+    localStorage.setItem(STORAGE_KEYS.activeMapId, SAMPLE_MAPS[0].id);
     Element.prototype.getBoundingClientRect = () =>
       ({
         left: 0,
@@ -282,11 +297,33 @@ describe('Meridian Item 2 — Canvas Keyboard Ergonomics', () => {
     // Switching to Flow Audit on PROC-01-TOBE shows vs As-Is Savings Delta banner + Phase 4 CSV/Issue Hook triggers
     fireEvent.click(screen.getByText('Workspace'));
     fireEvent.click(screen.getByText('Maps Vault'));
+    expect(screen.getByTestId('map-drawer').getAttribute('data-side')).toBe('right');
     fireEvent.click(screen.getByText('Client Onboarding & KYC (Target Automated To-Be)'));
     fireEvent.click(screen.getByText('Flow Audit'));
     expect(screen.getByTestId('audit-savings-banner')).toBeTruthy();
     expect(screen.getByText('Calibrate CSV')).toBeTruthy();
     expect(screen.getByText(/Issue Hooks/)).toBeTruthy();
+  });
+
+  it('opens top-left Map Switcher and Map Spec Inspector on the left, while Workspace Maps Vault opens on the right', () => {
+    render(<App />);
+
+    // Clicking top-left active map switcher opens Maps Vault anchored on the left
+    fireEvent.click(screen.getByTestId('header-map-switcher'));
+    expect(screen.getByTestId('map-drawer').getAttribute('data-side')).toBe('left');
+    fireEvent.click(screen.getByText('SaaS Incident Triage & Resolution'));
+    expect(screen.getByTestId('header-map-switcher').textContent).toContain('SaaS Incident Triage & Resolution');
+
+    // Clicking top-left Map Spec button opens MapSpecInspectorPanel on the left & shifts External watermark
+    fireEvent.click(screen.getByTitle('Edit process map specification & review status'));
+    expect(screen.getByTestId('map-spec-inspector').getAttribute('data-side')).toBe('left');
+    expect(screen.getByTestId('watermark-external').style.left).toBe('376px');
+    expect(screen.getByTestId('watermark-internal').style.right).toBe('20px');
+
+    // Clicking Workspace -> Maps Vault on the right opens Maps Vault anchored on the right
+    fireEvent.click(screen.getByText('Workspace'));
+    fireEvent.click(screen.getByText('Maps Vault'));
+    expect(screen.getByTestId('map-drawer').getAttribute('data-side')).toBe('right');
   });
 
   it('supports Review Governance Approved soft-lock and Re-open as Draft unlock', () => {

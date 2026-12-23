@@ -47,6 +47,7 @@ interface SpineCanvasProps {
   hideZoomBar?: boolean;
   keyboardDisabled?: boolean;
   inspectorOpen?: boolean;
+  leftInspectorOpen?: boolean;
   onStorySelectNode?: (nodeId: string) => void;
   onOpenSubProcess?: (nodeId: string) => void;
   onInspectNode?: (nodeId: string) => void;
@@ -118,6 +119,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
   hideZoomBar = false,
   keyboardDisabled = false,
   inspectorOpen,
+  leftInspectorOpen,
   onStorySelectNode,
   onOpenSubProcess,
   onInspectNode,
@@ -678,7 +680,12 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
     }
   };
 
-  const hasInspectorOpen = !storyMode && !readOnly && (inspectorOpen ?? selection !== null);
+  const hasRightInspectorOpen =
+    !storyMode &&
+    !readOnly &&
+    (inspectorOpen ?? (selection !== null && selection.kind !== 'map'));
+  const hasLeftInspectorOpen =
+    !storyMode && !readOnly && (leftInspectorOpen ?? selection?.kind === 'map');
 
   return (
     <div
@@ -692,11 +699,14 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
           : 'cursor-default'
         }`}
     >
-      {/* Far-Left Architectural Vertical Watermark (External Territory) */}
+      {/* Far-Left Architectural Vertical Watermark (External Territory, shifts clear of Left Spec Inspector) */}
       <div
         aria-hidden="true"
         data-testid="watermark-external"
-        className="pointer-events-none select-none absolute left-5 top-1/2 -translate-y-1/2 z-0"
+        className="pointer-events-none select-none absolute top-1/2 -translate-y-1/2 z-0 transition-all duration-200"
+        style={{
+          left: hasLeftInspectorOpen ? 376 : 20,
+        }}
       >
         <span
           className="block font-display font-bold uppercase text-2xl sm:text-3xl tracking-[0.42em]"
@@ -717,7 +727,7 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
         data-testid="watermark-internal"
         className="pointer-events-none select-none absolute top-1/2 -translate-y-1/2 z-0 transition-all duration-200"
         style={{
-          right: hasInspectorOpen ? 376 : 20,
+          right: hasRightInspectorOpen ? 376 : 20,
         }}
       >
         <span
@@ -908,6 +918,21 @@ export const SpineCanvas: React.FC<SpineCanvasProps> = ({
           />
         )}
       </div>
+
+      {/* Empty-Canvas Spine Onboarding Cue */}
+      {map.nodes.length === 0 && !hideZoomBar && (
+        <div
+          data-testid="empty-canvas-prompt"
+          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 px-4 py-3 rounded-xl plx-glass text-center max-w-xs shadow-lg"
+        >
+          <p className="text-xs font-semibold text-[var(--plx-text)]">
+            Empty Meridian Canvas
+          </p>
+          <p className="text-[11px] text-[var(--plx-text-muted)] mt-1 leading-relaxed">
+            Use <span className="text-[var(--prism-primary)] font-medium">+ Add Shape</span> to place your first stage or import a <span className="tabular-nums-mono">.meridian</span> file.
+          </p>
+        </div>
+      )}
 
       {/* Bottom-Right Floating Zoom Pill */}
       {!hideZoomBar && (

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Check, Copy, Download, Send, X } from 'lucide-react';
 import { ProcessMap } from '../types/process';
+import { saveBlobWithNativeOrBrowser } from '../utils/desktopFile';
 import { buildAllFrictionTickets, dispatchFrictionWebhook } from '../utils/issueHooks';
 
 interface FrictionHooksModalProps {
@@ -62,12 +63,10 @@ export const FrictionHooksModal: React.FC<FrictionHooksModalProps> = ({
     const blob = new Blob([JSON.stringify(batch, null, 2)], {
       type: 'application/json;charset=utf-8',
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(map.code || 'meridian').toLowerCase()}-friction-tickets.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    void saveBlobWithNativeOrBrowser(
+      blob,
+      `${(map.code || 'meridian').toLowerCase()}-friction-tickets.json`
+    );
     onNotify('Downloaded friction tickets JSON');
   };
 

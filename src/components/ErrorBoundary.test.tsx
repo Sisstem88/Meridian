@@ -55,7 +55,7 @@ describe('ErrorBoundary', () => {
     expect(screen.getByText('Simulated canvas crash')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Download Emergency Workspace JSON' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reload Meridian' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Reset to Sample Maps' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reset Workspace' })).toBeTruthy();
   });
 
   it('exports saved maps from localStorage as a .meridian.json download', async () => {
@@ -92,7 +92,7 @@ describe('ErrorBoundary', () => {
     expect(parsed.maps[0].title).toBe('Emergency Custom Map');
   });
 
-  it('falls back to SAMPLE_MAPS for emergency download when localStorage is empty or corrupt', async () => {
+  it('falls back to a blank workspace for emergency download when localStorage is empty or corrupt', async () => {
     localStorage.setItem(STORAGE_KEYS.maps, '{corrupt-json');
 
     let capturedBlob: Blob | null = null;
@@ -114,8 +114,10 @@ describe('ErrorBoundary', () => {
 
     const downloadedText = await capturedBlob!.text();
     const parsed = JSON.parse(downloadedText) as { maps: typeof SAMPLE_MAPS };
-    expect(parsed.maps.length).toBe(SAMPLE_MAPS.length);
-    expect(parsed.maps[0].id).toBe(SAMPLE_MAPS[0].id);
+    expect(parsed.maps).toHaveLength(1);
+    expect(parsed.maps[0].id).toBe('map-workspace-1');
+    expect(parsed.maps[0].nodes).toEqual([]);
+    expect(parsed.maps[0].edges).toEqual([]);
   });
 
   it('reloads the page when Reload Meridian is clicked', () => {
@@ -136,7 +138,7 @@ describe('ErrorBoundary', () => {
     expect(reloadSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('clears meridian.maps.v3 and meridian.activeMapId.v3 and reloads on Reset to Sample Maps', () => {
+  it('clears meridian.maps.v3 and meridian.activeMapId.v3 and reloads on Reset Workspace', () => {
     localStorage.setItem(STORAGE_KEYS.maps, JSON.stringify(SAMPLE_MAPS));
     localStorage.setItem(STORAGE_KEYS.activeMapId, SAMPLE_MAPS[0].id);
 
@@ -153,7 +155,7 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reset to Sample Maps' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Workspace' }));
 
     expect(localStorage.getItem('meridian.maps.v3')).toBeNull();
     expect(localStorage.getItem('meridian.activeMapId.v3')).toBeNull();

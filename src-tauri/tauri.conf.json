@@ -1,0 +1,60 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Meridian",
+  "version": "1.0.0",
+  "identifier": "dev.sisstem88.meridian",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Meridian",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https://*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "category": "Productivity",
+    "publisher": "SISSTEM88",
+    "copyright": "Copyright (c) 2026 SISSTEM88",
+    "license": "GPL-3.0",
+    "licenseFile": "../LICENSE",
+    "fileAssociations": [
+      {
+        "ext": ["meridian"],
+        "name": "Meridian Workspace",
+        "description": "Meridian Vertical-Spine Process Workspace",
+        "role": "Editor",
+        "mimeType": "application/vnd.meridian.workspace+json"
+      }
+    ],
+    "shortDescription": "Vertical-spine process mapping & operational economics studio",
+    "longDescription": "Process mapping designed around a single truth: the straighter your workflow, the more efficient it is. Zero-backend BPMN 2.0, operational economics, As-Is vs To-Be Compare Studio, and Sanzo Wada Theme Studio.",
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

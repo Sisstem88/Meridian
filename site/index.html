@@ -496,6 +496,18 @@
       color: var(--text-slate);
     }
 
+    .os-package-meta {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-slate);
+    }
+
+    .setup-requirements code {
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--text-ink);
+    }
+
     .preview-section {
       padding-bottom: 56px;
       border-bottom: 1px solid var(--border-hairline);
@@ -897,39 +909,59 @@
 
           <div class="hero-actions">
             <div class="cta-primary-row">
-              <a href="./app/" class="btn-primary">
-                Launch Web App
-              </a>
-              <a href="https://github.com/Sisstem88/Meridian"
+              <a id="primary-download-btn"
+                 href="https://github.com/Sisstem88/Meridian/releases/latest"
                  target="_blank"
                  rel="noopener noreferrer"
-                 class="btn-secondary">
-                View on GitHub &#8599;
+                 class="btn-primary">
+                <span id="primary-download-label">Download for macOS</span>
+              </a>
+              <a href="./app/" class="btn-secondary">
+                Launch Web App
               </a>
             </div>
 
             <div class="setup-meta-stack">
-              <div class="setup-selector-row" role="group" aria-label="Choose developer setup command">
-                <button type="button" class="setup-selector-btn" data-setup="clone" aria-pressed="true">Clone &amp; Run</button>
+              <div class="setup-selector-row" role="group" aria-label="Select desktop operating system">
+                <button type="button" class="setup-selector-btn" data-os="macos" aria-pressed="true">macOS</button>
                 <span class="setup-sep" aria-hidden="true">&middot;</span>
-                <button type="button" class="setup-selector-btn" data-setup="mcp" aria-pressed="false">Offline MCP</button>
+                <button type="button" class="setup-selector-btn" data-os="windows" aria-pressed="false">Windows</button>
                 <span class="setup-sep" aria-hidden="true">&middot;</span>
-                <button type="button" class="setup-selector-btn" data-setup="test" aria-pressed="false">Test &amp; Build</button>
+                <button type="button" class="setup-selector-btn" data-os="linux" aria-pressed="false">Linux</button>
+                <span class="setup-sep" aria-hidden="true">&middot;</span>
+                <span id="os-package-meta" class="os-package-meta" aria-live="polite">.dmg &middot; Apple Silicon &amp; Intel</span>
                 <span class="setup-sep" aria-hidden="true">&middot;</span>
                 <a href="https://github.com/Sisstem88/Meridian/releases"
                    target="_blank"
                    rel="noopener noreferrer"
                    class="secondary-link">
-                  Releases &#8599;
+                  All Releases &#8599;
+                </a>
+                <span class="setup-sep" aria-hidden="true">&middot;</span>
+                <a href="https://github.com/Sisstem88/Meridian"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   class="secondary-link">
+                  Source &#8599;
                 </a>
               </div>
 
+              <div class="setup-selector-row" role="group" aria-label="Choose developer setup command">
+                <button type="button" class="setup-selector-btn" data-setup="desktop" aria-pressed="true">Desktop Dev</button>
+                <span class="setup-sep" aria-hidden="true">&middot;</span>
+                <button type="button" class="setup-selector-btn" data-setup="clone" aria-pressed="false">Web Dev</button>
+                <span class="setup-sep" aria-hidden="true">&middot;</span>
+                <button type="button" class="setup-selector-btn" data-setup="mcp" aria-pressed="false">Offline MCP</button>
+                <span class="setup-sep" aria-hidden="true">&middot;</span>
+                <button type="button" class="setup-selector-btn" data-setup="test" aria-pressed="false">Test &amp; Build</button>
+              </div>
+
               <div class="command-bar">
-                <code id="setup-command-text" class="command-text" aria-live="polite">git clone https://github.com/Sisstem88/Meridian.git &amp;&amp; cd Meridian &amp;&amp; npm install &amp;&amp; npm run dev</code>
+                <code id="setup-command-text" class="command-text" aria-live="polite">git clone https://github.com/Sisstem88/Meridian.git &amp;&amp; cd Meridian &amp;&amp; npm install &amp;&amp; npm run dev:desktop</code>
                 <button type="button" id="copy-cmd-btn" class="copy-cmd-btn">Copy</button>
               </div>
               <p class="setup-requirements">
-                Open source (GPLv3) &middot; Local-first architecture &middot; No backend, no accounts, no cloud storage, and no tracking.
+                Open source (GPLv3) &middot; Native desktop &amp; browser web app &middot; Unsigned builds: on macOS right-click &rarr; Open (or run <code>xattr -cr</code>); on Windows click <em>More info</em> &rarr; <em>Run anyway</em>.
               </p>
             </div>
           </div>
@@ -1135,10 +1167,63 @@
 
       const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+      const PLATFORM_TARGETS = {
+        macos: {
+          label: 'Download for macOS',
+          format: '.dmg \u00B7 Apple Silicon & Intel',
+          url: 'https://github.com/Sisstem88/Meridian/releases/latest',
+        },
+        windows: {
+          label: 'Download for Windows',
+          format: '.exe / .msi \u00B7 x64',
+          url: 'https://github.com/Sisstem88/Meridian/releases/latest',
+        },
+        linux: {
+          label: 'Download for Linux',
+          format: '.AppImage / .deb / .rpm \u00B7 x86_64',
+          url: 'https://github.com/Sisstem88/Meridian/releases/latest',
+        },
+      };
+
+      const downloadBtn = document.getElementById('primary-download-btn');
+      const downloadLabel = document.getElementById('primary-download-label');
+      const formatMeta = document.getElementById('os-package-meta');
+      const osBtns = document.querySelectorAll('.setup-selector-btn[data-os]');
+
+      function selectPlatform(osKey) {
+        const key = PLATFORM_TARGETS[osKey] ? osKey : 'macos';
+        const target = PLATFORM_TARGETS[key];
+        if (downloadBtn) downloadBtn.setAttribute('href', target.url);
+        if (downloadLabel) downloadLabel.textContent = target.label;
+        if (formatMeta) formatMeta.textContent = target.format;
+        osBtns.forEach(function (btn) {
+          btn.setAttribute('aria-pressed', btn.dataset.os === key ? 'true' : 'false');
+        });
+      }
+
+      osBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (btn.dataset.os) selectPlatform(btn.dataset.os);
+        });
+      });
+
+      function detectVisitorOS() {
+        const ua = (navigator.userAgent || '').toLowerCase();
+        const platform = (navigator.platform || '').toLowerCase();
+        if (ua.indexOf('win') !== -1 || platform.indexOf('win') !== -1) return 'windows';
+        if ((ua.indexOf('linux') !== -1 || platform.indexOf('linux') !== -1) && ua.indexOf('android') === -1) {
+          return 'linux';
+        }
+        return 'macos';
+      }
+
+      selectPlatform(detectVisitorOS());
+
       const SETUP_COMMANDS = {
+        desktop: 'git clone https://github.com/Sisstem88/Meridian.git && cd Meridian && npm install && npm run dev:desktop',
         clone: 'git clone https://github.com/Sisstem88/Meridian.git && cd Meridian && npm install && npm run dev',
         mcp: 'npm run build && node dist-mcp/meridian-mcp.mjs --workspace=./meridian-workspace.json',
-        test: 'npm test && npm run build',
+        test: 'npm test && npm run test:rust && npm run build',
       };
 
       const commandTextEl = document.getElementById('setup-command-text');

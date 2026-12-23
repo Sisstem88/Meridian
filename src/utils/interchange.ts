@@ -18,6 +18,7 @@ import {
   resolveEdgeGeometry,
   tidyNodesToSpine,
 } from './geometry';
+import { saveBlobWithNativeOrBrowser } from './desktopFile';
 import { SUBPROCESS_NODE_DIMENSIONS } from './subprocess';
 
 export interface XmlNode {
@@ -272,12 +273,7 @@ export function exportMapAsMermaid(map: ProcessMap, allMaps: ProcessMap[] = []):
   const mmd = buildMermaidFlowchart(map, allMaps);
   const blob = new Blob([mmd], { type: 'text/plain;charset=utf-8' });
   const filename = `${(map.code || map.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.mmd`;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  void saveBlobWithNativeOrBrowser(blob, filename);
 }
 
 interface ParsedMermaidToken {
@@ -765,12 +761,7 @@ export function exportMapAsBpmnXml(map: ProcessMap, allMaps: ProcessMap[] = []):
   const xml = buildBpmnXml(map, allMaps);
   const blob = new Blob([xml], { type: 'application/bpmn+xml;charset=utf-8' });
   const filename = `${(map.code || map.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bpmn`;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  void saveBlobWithNativeOrBrowser(blob, filename);
 }
 
 export function parseBpmnXml(rawXml: string): ProcessMap {

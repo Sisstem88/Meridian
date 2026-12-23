@@ -40,7 +40,7 @@ export interface HeaderProps {
   isExportingPng: boolean;
   drillBreadcrumbs?: { id: string; code: string; title: string }[];
   onNavigateBreadcrumb?: (mapId: string) => void;
-  onOpenVault: () => void;
+  onOpenVault: (side?: 'left' | 'right') => void;
   onSetWorkspaceTab: (tab: WorkspaceTab) => void;
   onAddShape: (shape: ShapeKind) => void;
   onToggleFlowDirection: () => void;
@@ -60,6 +60,7 @@ export interface HeaderProps {
   onExportJsonMap: () => void;
   onExportJsonWorkspace: () => void;
   onImportWorkflowFile: (file: File) => void;
+  onTriggerDesktopOpen?: () => void;
   onOpenCsvCalibration: () => void;
   onCopyMcpConfig: () => void;
   canUndo?: boolean;
@@ -201,6 +202,7 @@ export const Header: React.FC<HeaderProps> = ({
   onExportJsonMap,
   onExportJsonWorkspace,
   onImportWorkflowFile,
+  onTriggerDesktopOpen,
   onOpenCsvCalibration,
   onCopyMcpConfig,
   canUndo = false,
@@ -283,14 +285,25 @@ export const Header: React.FC<HeaderProps> = ({
 
         <button
           type="button"
-          onClick={onOpenMapInspector}
-          title="Edit process map specification & review status"
-          className="hidden lg:flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-[var(--plx-card)] text-xs text-[var(--plx-text-muted)] hover:text-[var(--plx-text)] transition-colors min-w-0"
+          data-testid="header-map-switcher"
+          onClick={() => onOpenVault('left')}
+          title="Switch workflow map (Maps Vault)"
+          className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--plx-card)] text-xs text-[var(--plx-text-muted)] hover:text-[var(--plx-text)] transition-colors min-w-0"
         >
           <span className="tabular-nums-mono text-[10px] tracking-wider opacity-75">
             {activeMap.code || 'MAP'}
           </span>
-          <span className="font-medium truncate max-w-[150px]">{activeMap.title}</span>
+          <span className="font-medium truncate max-w-[140px]">{activeMap.title}</span>
+          <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="header-map-spec-btn"
+          onClick={onOpenMapInspector}
+          title="Edit process map specification & review status"
+          className="hidden lg:flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-[var(--plx-card)] transition-colors shrink-0"
+        >
           {activeMap.reviewStatus === 'approved' ? (
             <span
               className="tabular-nums-mono text-[9px] px-1.5 py-0.5 rounded border shrink-0"
@@ -313,7 +326,11 @@ export const Header: React.FC<HeaderProps> = ({
             >
               In Review
             </span>
-          ) : null}
+          ) : (
+            <span className="tabular-nums-mono text-[9px] px-1.5 py-0.5 rounded border border-[var(--plx-border)] text-[var(--plx-text-muted)] hover:text-[var(--plx-text)] shrink-0">
+              Spec
+            </span>
+          )}
         </button>
       </div>
 
@@ -707,7 +724,7 @@ export const Header: React.FC<HeaderProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".json,application/json,.mmd,.mermaid,.bpmn,.xml,.vsdx"
+          accept=".meridian,.json,application/json,.mmd,.mermaid,.bpmn,.xml,.vsdx"
           onChange={handleFileChange}
           className="hidden"
         />
@@ -760,7 +777,7 @@ export const Header: React.FC<HeaderProps> = ({
                     className="mt-1.5 w-full px-2 py-1 rounded-md border border-[var(--plx-border)] hover:border-[var(--prism-primary)] bg-[var(--plx-surface)] text-[10.5px] font-medium text-[var(--prism-primary)] flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Download className="w-3 h-3" />
-                    <span>Save Workspace Backup</span>
+                    <span>Save Workspace (.meridian)</span>
                   </button>
                 )}
               </div>
@@ -773,7 +790,7 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={() => {
                   setWorkspaceMenuOpen(false);
-                  onOpenVault();
+                  onOpenVault('right');
                 }}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--plx-card)] text-left text-[var(--plx-text)]"
               >
@@ -908,7 +925,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-[var(--plx-card)] text-left text-[var(--plx-text-muted)] hover:text-[var(--plx-text)]"
               >
                 <FileJson className="w-3.5 h-3.5" />
-                <span>Export Workspace Bundle</span>
+                <span>Export Workspace (.meridian)</span>
               </button>
 
               <div className="my-1 border-t border-[var(--plx-border)]/50" />
@@ -917,12 +934,16 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={() => {
                   setWorkspaceMenuOpen(false);
-                  fileInputRef.current?.click();
+                  if (onTriggerDesktopOpen) {
+                    onTriggerDesktopOpen();
+                  } else {
+                    fileInputRef.current?.click();
+                  }
                 }}
                 className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-[var(--plx-card)] text-left text-[var(--plx-text)]"
               >
                 <Upload className="w-3.5 h-3.5" style={{ color: 'var(--prism-primary)' }} />
-                <span>Import JSON / MMD / BPMN / VSDX…</span>
+                <span>Import .meridian / JSON / BPMN…</span>
               </button>
 
               <button

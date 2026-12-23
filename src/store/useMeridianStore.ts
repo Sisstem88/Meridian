@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SAMPLE_MAPS } from '../data/sampleMaps';
+import { createDefaultWorkspaceMaps } from '../data/blankWorkspace';
 import { MeridianViewState, ProcessMap } from '../types/process';
 import {
   STORAGE_KEYS,
@@ -443,9 +443,10 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
   const resetToSampleMaps = useCallback(() => {
     coalesceRef.current = null;
     hasLocalMapMutationRef.current = true;
-    mapsRef.current = SAMPLE_MAPS;
-    setMaps(SAMPLE_MAPS);
-    setActiveMapId(SAMPLE_MAPS[0].id);
+    const cleanMaps = createDefaultWorkspaceMaps();
+    mapsRef.current = cleanMaps;
+    setMaps(cleanMaps);
+    setActiveMapId(cleanMaps[0].id);
     setHistoryByMapId({});
   }, []);
 

@@ -15,6 +15,7 @@ export interface NodeInspectorProps {
   allMaps?: ProcessMap[];
   selection: SelectionTarget;
   contained?: boolean;
+  mapInspectorSide?: 'left' | 'right';
   onClose: () => void;
   onSelect: (target: SelectionTarget) => void;
   onUpdateMapMeta: (patch: MapMetaPatch) => void;
@@ -39,6 +40,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   allMaps = [],
   selection,
   contained = false,
+  mapInspectorSide = 'right',
   onClose,
   onSelect,
   onUpdateMapMeta,
@@ -143,6 +145,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       map={map}
       allMaps={allMaps}
       contained={contained}
+      side={mapInspectorSide}
       onClose={onClose}
       onSelect={onSelect}
       onUpdateMapMeta={onUpdateMapMeta}

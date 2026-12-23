@@ -1,4 +1,4 @@
-import { SAMPLE_MAPS } from '../data/sampleMaps';
+import { createDefaultWorkspaceMaps } from '../data/blankWorkspace';
 import { MeridianViewState, ProcessMap } from '../types/process';
 import { ThemePreset } from './themes';
 
@@ -25,78 +25,22 @@ export const DEFAULT_VIEW_STATE: MeridianViewState = {
   zoom: 85,
 };
 
-/** Normalises legacy sample map geometry and telemetry fields onto loaded maps. */
+/** Validates persisted process maps loaded from browser or workspace storage. */
 export function hydrateSavedMaps(parsed: unknown): ProcessMap[] | null {
   if (!Array.isArray(parsed) || parsed.length === 0) return null;
-  const sampleById = new Map(SAMPLE_MAPS.map((m) => [m.id, m]));
-  return (parsed as ProcessMap[]).map((savedMap) => {
-    const sample = sampleById.get(savedMap.id);
-    if (!sample) return savedMap;
-    const sampleNodeById = new Map(sample.nodes.map((n) => [n.id, n]));
-    return {
-      ...savedMap,
-      monthlyVolume: savedMap.monthlyVolume ?? sample.monthlyVolume,
-      nodes: savedMap.nodes.map((node) => {
-        const sampleNode = sampleNodeById.get(node.id);
-        if (!sampleNode) return node;
-        const legacySampleGeometry =
-          (node.width === 220 ||
-            node.width === 284 ||
-            node.width === 286 ||
-            node.width === 288 ||
-            node.width === 224 ||
-            node.width === 248 ||
-            node.width === 300 ||
-            node.width === 304 ||
-            node.width === 320) &&
-          (node.height === 62 ||
-            node.height === 76 ||
-            node.height === 84 ||
-            node.height === 88 ||
-            node.height === 94 ||
-            node.height === 108 ||
-            node.height === 118 ||
-            node.height === 120 ||
-            node.height === 128 ||
-            node.height === 132 ||
-            node.height === 136 ||
-            node.height === 144 ||
-            node.height === 146);
-        const legacyGatewaySize =
-          node.shape === 'decision' && sampleNode.shape === 'decision' && node.width > 120;
-        return {
-          ...node,
-          eventRole: node.eventRole ?? sampleNode.eventRole,
-          eventTrigger: node.eventTrigger ?? sampleNode.eventTrigger,
-          taskKind: node.taskKind ?? sampleNode.taskKind,
-          gatewayKind: node.gatewayKind ?? sampleNode.gatewayKind,
-          ...(legacySampleGeometry || legacyGatewaySize
-            ? {
-                x: sampleNode.x,
-                y: sampleNode.y,
-                width: sampleNode.width,
-                height: sampleNode.height,
-              }
-            : {}),
-          touchMinutes: node.touchMinutes ?? sampleNode.touchMinutes,
-          waitMinutes: node.waitMinutes ?? sampleNode.waitMinutes,
-          hourlyRateGbp: node.hourlyRateGbp ?? sampleNode.hourlyRateGbp,
-        };
-      }),
-    };
-  });
+  return parsed as ProcessMap[];
 }
 
 export function loadMapsSync(): ProcessMap[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.maps);
-    if (!raw) return SAMPLE_MAPS;
+    if (!raw) return createDefaultWorkspaceMaps();
     const hydrated = hydrateSavedMaps(JSON.parse(raw));
     if (hydrated) return hydrated;
   } catch {
-    // Fall back to sample workflows on corrupt localStorage JSON
+    // Fall back to a blank workspace if stored JSON is corrupt
   }
-  return SAMPLE_MAPS;
+  return createDefaultWorkspaceMaps();
 }
 
 export function loadActiveMapIdSync(maps: ProcessMap[]): string {

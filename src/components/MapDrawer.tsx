@@ -16,6 +16,7 @@ import { buildSubProcessHierarchy } from '../utils/subprocess';
 
 interface MapDrawerProps {
   isOpen: boolean;
+  side?: 'left' | 'right';
   maps: ProcessMap[];
   activeMapId: string;
   onClose: () => void;
@@ -29,6 +30,7 @@ interface MapDrawerProps {
 
 export const MapDrawer: React.FC<MapDrawerProps> = ({
   isOpen,
+  side = 'right',
   maps,
   activeMapId,
   onClose,
@@ -255,11 +257,18 @@ export const MapDrawer: React.FC<MapDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex" onClick={onClose}>
+    <div
+      className={`fixed inset-0 z-50 flex ${side === 'left' ? 'justify-start' : 'justify-end'}`}
+      onClick={onClose}
+    >
       <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px]" />
 
       <aside
-        className="relative z-10 w-[340px] max-w-[90vw] h-full flex flex-col border-r border-[var(--plx-border)] bg-[var(--plx-surface)] shadow-2xl"
+        data-testid="map-drawer"
+        data-side={side}
+        className={`relative z-10 w-[340px] max-w-[90vw] h-full flex flex-col ${
+          side === 'left' ? 'border-r' : 'border-l'
+        } border-[var(--plx-border)] bg-[var(--plx-surface)] shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -339,7 +348,7 @@ export const MapDrawer: React.FC<MapDrawerProps> = ({
               className="w-full h-8 rounded-lg border border-[var(--plx-border)] text-xs text-[var(--plx-text-muted)] hover:text-[var(--plx-text)] flex items-center justify-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Restore Sample Workflows</span>
+              <span>Reset Workspace</span>
             </button>
           ) : (
             <div className="flex items-center gap-2">

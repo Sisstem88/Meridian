@@ -1,0 +1,194 @@
+name: Release Desktop Apps
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Pre-create single draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: false
+          name: 'Meridian ${{ github.ref_name }}'
+          body: 'Official cross-platform desktop release and offline MCP bundle of Meridian for macOS, Windows, and Linux. Web app remains live at https://sisstem88.github.io/Meridian/app/.'
+          tag_name: ${{ github.ref_name }}
+
+  release:
+    needs: [prepare-release]
+    if: ${{ !cancelled() && (needs.prepare-release.result == 'success' || !startsWith(github.ref, 'refs/tags/')) }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: 'macos-latest'
+            args: '--target universal-apple-darwin'
+          - platform: 'ubuntu-22.04'
+            args: ''
+          - platform: 'windows-latest'
+            args: ''
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libfuse2 dconf-gsettings-backend
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build production web & offline MCP bundles
+        run: npm run build
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Vitest suite (Linux)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: npm test
+
+      - name: Build & Bundle Tauri App (macOS & Windows tag release)
+        if: matrix.platform != 'ubuntu-22.04' && startsWith(github.ref, 'refs/tags/')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: .
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Meridian ${{ github.ref_name }}'
+          releaseBody: 'Official cross-platform desktop release and offline MCP bundle of Meridian for macOS, Windows, and Linux. Web app remains live at https://sisstem88.github.io/Meridian/app/.'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Build & Bundle Tauri App (Linux or dry-run)
+        if: matrix.platform == 'ubuntu-22.04' || !startsWith(github.ref, 'refs/tags/')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          NO_STRIP: true
+        with:
+          projectPath: .
+          args: ${{ matrix.args }}
+
+      - name: Verify and normalise Linux AppImage
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$GITHUB_WORKSPACE/src-tauri/target/release/bundle/appimage"
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          APPIMAGETOOL=""
+          while IFS= read -r APPIMAGE_PATH; do
+            STAGE="$WORK_DIR/stage"
+            VERIFY="$WORK_DIR/verify"
+            rm -rf "$STAGE" "$VERIFY"
+            mkdir -p "$STAGE" "$VERIFY"
+
+            (cd "$STAGE" && APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_PATH" --appimage-extract >/dev/null)
+            APPDIR="$STAGE/squashfs-root"
+            NEEDS_REPACK=0
+
+            if compgen -G "$APPDIR/usr/lib/libwayland-client.so*" >/dev/null || \
+               compgen -G "$APPDIR/usr/lib/x86_64-linux-gnu/libwayland-client.so*" >/dev/null; then
+              rm -f "$APPDIR/usr/lib/libwayland-client.so"* "$APPDIR/usr/lib/x86_64-linux-gnu/libwayland-client.so"*
+              NEEDS_REPACK=1
+            fi
+
+            GTK_HOOK="$APPDIR/apprun-hooks/linuxdeploy-plugin-gtk.sh"
+            if [ -f "$GTK_HOOK" ] && grep -Eq '^[[:space:]]*export[[:space:]]+GDK_BACKEND=x11([[:space:]#]|$)' "$GTK_HOOK"; then
+              sed -i -E 's|^([[:space:]]*)(export[[:space:]]+GDK_BACKEND=x11.*)$|\1# \2|' "$GTK_HOOK"
+              NEEDS_REPACK=1
+            fi
+
+            GIO_DIR="$APPDIR/usr/lib/gio/modules"
+            if [ ! -d "$GIO_DIR" ] && [ -d "$APPDIR/usr/lib/x86_64-linux-gnu/gio/modules" ]; then
+              GIO_DIR="$APPDIR/usr/lib/x86_64-linux-gnu/gio/modules"
+            fi
+            if [ ! -f "$GIO_DIR/libdconfsettings.so" ]; then
+              mkdir -p "$GIO_DIR"
+              HOST_DCONF="$(find /usr/lib -name libdconfsettings.so 2>/dev/null | head -n 1)"
+              if [ -z "$HOST_DCONF" ]; then
+                echo "ERROR: libdconfsettings.so not found on runner" >&2
+                exit 1
+              fi
+              cp "$HOST_DCONF" "$GIO_DIR/libdconfsettings.so"
+              GIO_QM="$(command -v gio-querymodules || find /usr/lib -name gio-querymodules 2>/dev/null | head -n 1 || true)"
+              if [ -n "$GIO_QM" ]; then
+                "$GIO_QM" "$GIO_DIR"
+              fi
+              NEEDS_REPACK=1
+            fi
+
+            if [ "$NEEDS_REPACK" -eq 1 ]; then
+              if [ -z "$APPIMAGETOOL" ]; then
+                APPIMAGETOOL="$WORK_DIR/appimagetool.AppImage"
+                APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+                curl -fsSL -o "$APPIMAGETOOL" \
+                  https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+                echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL}" | sha256sum -c -
+                chmod +x "$APPIMAGETOOL"
+              fi
+              chmod -R a+rX "$APPDIR"
+              ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$APPIMAGE_PATH"
+              chmod +x "$APPIMAGE_PATH"
+            fi
+          done < <(find "$BUNDLE_DIR" -maxdepth 1 -type f -name '*_amd64.AppImage')
+
+      - name: Upload Linux Desktop Bundles (tag release)
+        if: matrix.platform == 'ubuntu-22.04' && startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          fail_on_unmatched_files: true
+          name: 'Meridian ${{ github.ref_name }}'
+          tag_name: ${{ github.ref_name }}
+          files: |
+            src-tauri/target/release/bundle/appimage/*_amd64.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+
+      - name: Upload Linux Dry-Run Bundle Artifact
+        if: matrix.platform == 'ubuntu-22.04' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: meridian-linux-bundles
+          path: |
+            src-tauri/target/release/bundle/appimage/*_amd64.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+          if-no-files-found: ignore

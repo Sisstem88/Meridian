@@ -28,6 +28,7 @@ import {
   getVerticalRange,
   resolveEdgeGeometry,
 } from './geometry';
+import { saveBlobWithNativeOrBrowser } from './desktopFile';
 
 function slugify(input: string): string {
   return (
@@ -39,14 +40,7 @@ function slugify(input: string): string {
 }
 
 function triggerDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void saveBlobWithNativeOrBrowser(blob, filename);
 }
 
 function escapeXml(value: string): string {
@@ -206,7 +200,7 @@ export function exportMapAsJson(map: ProcessMap): void {
 export function exportWorkspaceAsJson(maps: ProcessMap[]): void {
   const payload = JSON.stringify({ suite: 'SISSTEM88-MERIDIAN', version: 2, maps }, null, 2);
   const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
-  triggerDownload(blob, `meridian-workspace-${new Date().toISOString().slice(0, 10)}.meridian.json`);
+  triggerDownload(blob, `meridian-workspace-${new Date().toISOString().slice(0, 10)}.meridian`);
 }
 
 function normaliseLane(value: unknown): NodeLane {

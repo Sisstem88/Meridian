@@ -18,6 +18,12 @@ import {
   ShapeKind,
 } from './types/process';
 import { analyseProcessMap, formatCurrencyGbp, formatMinutes } from './utils/analytics';
+import {
+  isTauriDesktop,
+  pickWorkflowFile,
+  readBrowserFileAsBytes,
+  wireDesktopFileOpen,
+} from './utils/desktopFile';
 import { applyCalibratedTimingsToMap } from './utils/eventLog';
 import {
   exportMapAsExecutiveHtml,
@@ -88,7 +94,8 @@ function createUid(prefix: string): string {
 export const App: React.FC = () => {
   const [selection, setSelectionState] = useState<SelectionTarget>(null);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
-  const [isVaultOpen, setIsVaultOpen] = useState(false);
+  const [vaultSide, setVaultSide] = useState<'left' | 'right' | null>(null);
+  const [mapInspectorSide, setMapInspectorSide] = useState<'left' | 'right'>('left');
   const [isThemeStudioOpen, setIsThemeStudioOpen] = useState(false);
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [isIssueHooksOpen, setIsIssueHooksOpen] = useState(false);
@@ -391,8 +398,9 @@ export const App: React.FC = () => {
     ];
 
     addMaps([created], created.id);
+    setMapInspectorSide(vaultSide ?? 'left');
     setSelection({ kind: 'map' });
-    setIsVaultOpen(false);
+    setVaultSide(null);
     showToast(`Created ${created.code}`);
   };
 
@@ -457,7 +465,7 @@ export const App: React.FC = () => {
     addMaps([variant], variant.id);
     setViewState((prev) => ({ ...prev, workspaceTab: 'compare' }));
     setSelection(null);
-    setIsVaultOpen(false);
+    setVaultSide(null);
     showToast(`Created To-Be scenario from ${source.code}`);
   };
 
@@ -781,48 +789,78 @@ export const App: React.FC = () => {
     setSelection(null);
   };
 
+  const importWorkflowBytes = useCallback(
+    async (fileName: string, bytes: Uint8Array) => {
+      try {
+        const lowerName = fileName.toLowerCase();
+        let importedRaw: ProcessMap[];
+        if (lowerName.endsWith('.vsdx')) {
+          const slice = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+          importedRaw = [await parseVsdxArrayBuffer(slice as ArrayBuffer, fileName)];
+        } else {
+          const text = new TextDecoder().decode(bytes);
+          if (lowerName.endsWith('.mmd') || lowerName.endsWith('.mermaid')) {
+            importedRaw = [parseMermaidFlowchart(text, fileName.replace(/\.(mmd|mermaid)$/i, ''))];
+          } else if (lowerName.endsWith('.bpmn') || lowerName.endsWith('.xml')) {
+            importedRaw = [parseBpmnXml(text)];
+          } else {
+            importedRaw = parseImportedMapsJson(text);
+          }
+        }
+
+        const imported = importedRaw.map((m) => {
+          const idMap = new Map<string, string>();
+          const nodes = m.nodes.map((n) => {
+            const nextId = createUid('n');
+            idMap.set(n.id, nextId);
+            return { ...n, id: nextId };
+          });
+          const edges = m.edges.map((e) => ({
+            ...e,
+            id: createUid('e'),
+            sourceId: idMap.get(e.sourceId) ?? e.sourceId,
+            targetId: idMap.get(e.targetId) ?? e.targetId,
+          }));
+          return {
+            ...m,
+            id: maps.some((existing) => existing.id === m.id) ? createUid('map') : m.id,
+            nodes,
+            edges,
+          };
+        });
+        addMaps(imported, imported[0].id);
+        setSelection(null);
+        showToast(`Imported ${imported.length} map${imported.length === 1 ? '' : 's'}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to import workflow file.', true);
+      }
+    },
+    [addMaps, maps, showToast]
+  );
+
+  useEffect(() => {
+    return wireDesktopFileOpen(({ name, bytes }) => {
+      void importWorkflowBytes(name, bytes);
+    });
+  }, [importWorkflowBytes]);
+
   const handleImportWorkflowFile = async (file: File) => {
     try {
-      const lowerName = file.name.toLowerCase();
-      let importedRaw: ProcessMap[];
-      if (lowerName.endsWith('.vsdx')) {
-        importedRaw = [await parseVsdxArrayBuffer(await file.arrayBuffer(), file.name)];
-      } else {
-        const text = await file.text();
-        if (lowerName.endsWith('.mmd') || lowerName.endsWith('.mermaid')) {
-          importedRaw = [parseMermaidFlowchart(text, file.name.replace(/\.(mmd|mermaid)$/i, ''))];
-        } else if (lowerName.endsWith('.bpmn') || lowerName.endsWith('.xml')) {
-          importedRaw = [parseBpmnXml(text)];
-        } else {
-          importedRaw = parseImportedMapsJson(text);
-        }
-      }
-
-      const imported = importedRaw.map((m) => {
-        const idMap = new Map<string, string>();
-        const nodes = m.nodes.map((n) => {
-          const nextId = createUid('n');
-          idMap.set(n.id, nextId);
-          return { ...n, id: nextId };
-        });
-        const edges = m.edges.map((e) => ({
-          ...e,
-          id: createUid('e'),
-          sourceId: idMap.get(e.sourceId) ?? e.sourceId,
-          targetId: idMap.get(e.targetId) ?? e.targetId,
-        }));
-        return {
-          ...m,
-          id: maps.some((existing) => existing.id === m.id) ? createUid('map') : m.id,
-          nodes,
-          edges,
-        };
-      });
-      addMaps(imported, imported[0].id);
-      setSelection(null);
-      showToast(`Imported ${imported.length} map${imported.length === 1 ? '' : 's'}`);
+      const bytes = await readBrowserFileAsBytes(file);
+      await importWorkflowBytes(file.name, bytes);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to import workflow file.', true);
+      showToast(err instanceof Error ? err.message : 'Failed to read workflow file.', true);
+    }
+  };
+
+  const handleDesktopOpenFile = async () => {
+    try {
+      const picked = await pickWorkflowFile();
+      if (picked) {
+        await importWorkflowBytes(picked.name, picked.bytes);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to open workflow file.', true);
     }
   };
 
@@ -862,7 +900,9 @@ export const App: React.FC = () => {
         onRedo={handleRedo}
         drillBreadcrumbs={drillBreadcrumbs}
         onNavigateBreadcrumb={handleNavigateBreadcrumb}
-        onOpenVault={() => setIsVaultOpen((p) => !p)}
+        onOpenVault={(side = 'right') =>
+          setVaultSide((prev) => (prev === side ? null : side))
+        }
         onSetWorkspaceTab={(workspaceTab) =>
           setViewState((prev) => ({ ...prev, workspaceTab }))
         }
@@ -891,7 +931,10 @@ export const App: React.FC = () => {
         }
         onAlignToSpine={handleAlignToSpine}
         onOpenThemeStudio={() => setIsThemeStudioOpen(true)}
-        onOpenMapInspector={() => setSelection({ kind: 'map' })}
+        onOpenMapInspector={() => {
+          setMapInspectorSide('left');
+          setSelection({ kind: 'map' });
+        }}
         onExportExecutiveHtml={() => {
           exportMapAsExecutiveHtml(
             activeMap,
@@ -937,6 +980,7 @@ export const App: React.FC = () => {
           showToast('Workspace bundle exported');
         }}
         onImportWorkflowFile={handleImportWorkflowFile}
+        onTriggerDesktopOpen={isTauriDesktop() ? handleDesktopOpenFile : undefined}
         onOpenCsvCalibration={() => setIsCsvModalOpen(true)}
         onCopyMcpConfig={() => {
           const snippet = buildOfflineMcpConfigSnippet();
@@ -1045,7 +1089,10 @@ export const App: React.FC = () => {
             selection={selection}
             readOnly={isMapApproved}
             keyboardDisabled={Boolean(floatingSubModal)}
-            inspectorOpen={isInspectorOpen}
+            inspectorOpen={isInspectorOpen && selection?.kind !== 'map'}
+            leftInspectorOpen={
+              isInspectorOpen && selection?.kind === 'map' && mapInspectorSide === 'left'
+            }
             storyMode={viewState.workspaceTab === 'story'}
             storyActiveNodeId={effectiveStoryNodeId}
             spotlightMetrics={spotlightMetrics}
@@ -1144,6 +1191,7 @@ export const App: React.FC = () => {
             map={activeMap}
             allMaps={maps}
             selection={selection}
+            mapInspectorSide={mapInspectorSide}
             onClose={() => setIsInspectorOpen(false)}
             onSelect={(next) => setSelection(next, next !== null)}
             onOpenSubProcess={(nodeId) => handleOpenSubProcessNode(activeMap.id, nodeId)}
@@ -1220,10 +1268,11 @@ export const App: React.FC = () => {
       </div>
 
       <MapDrawer
-        isOpen={isVaultOpen}
+        isOpen={vaultSide !== null}
+        side={vaultSide ?? 'right'}
         maps={maps}
         activeMapId={activeMap.id}
-        onClose={() => setIsVaultOpen(false)}
+        onClose={() => setVaultSide(null)}
         onSelectMap={handleSelectMap}
         onCreateMap={handleCreateMap}
         onCreateToBeVariant={handleCreateToBeVariant}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { SAMPLE_MAPS } from '../data/sampleMaps';
+import { createDefaultWorkspaceMaps } from '../data/blankWorkspace';
 import { STORAGE_KEYS } from '../store/persistence';
 import { ProcessMap } from '../types/process';
 
@@ -14,7 +14,7 @@ interface ErrorBoundaryState {
 
 /**
  * Safely reads persisted process maps from localStorage, falling back to
- * SAMPLE_MAPS if storage is empty, inaccessible, or malformed.
+ * a clean blank workspace if storage is empty, inaccessible, or malformed.
  */
 export function readEmergencyWorkspaceMaps(): ProcessMap[] {
   try {
@@ -26,9 +26,9 @@ export function readEmergencyWorkspaceMaps(): ProcessMap[] {
       }
     }
   } catch {
-    // Fall back to SAMPLE_MAPS if localStorage is unavailable or corrupt
+    // Fall back to a clean blank workspace if localStorage is unavailable or corrupt
   }
-  return SAMPLE_MAPS;
+  return createDefaultWorkspaceMaps();
 }
 
 /**
@@ -49,7 +49,7 @@ export function downloadEmergencyWorkspaceJson(maps: ProcessMap[] = readEmergenc
 
 /**
  * Top-level React error boundary providing a themed recovery card so users
- * can back up their workspace JSON, reload, or reset to sample maps.
+ * can back up their workspace JSON, reload, or reset to a clean workspace.
  */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
@@ -133,7 +133,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
           <p className="text-sm mb-4 leading-relaxed" style={{ color: 'var(--plx-text-muted, #94a3b8)' }}>
             Your saved maps remain intact in browser storage. Download an emergency workspace backup before
-            reloading or resetting to the default sample maps.
+            reloading or resetting to a clean empty workspace.
           </p>
 
           <div
@@ -184,7 +184,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                   color: 'var(--prism-danger, #f43f5e)',
                 }}
               >
-                Reset to Sample Maps
+                Reset Workspace
               </button>
             </div>
           </div>

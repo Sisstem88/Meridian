@@ -1,4 +1,4 @@
-import { SAMPLE_MAPS } from '../data/sampleMaps';
+import { createDefaultWorkspaceMaps } from '../data/blankWorkspace';
 import {
   EdgeStyle,
   EventRole,
@@ -48,11 +48,12 @@ export interface WorkspaceStoreAdapter {
 }
 
 export function createDefaultWorkspaceSnapshot(): WorkspaceSnapshot {
+  const cleanMaps = createDefaultWorkspaceMaps();
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
-    activeMapId: SAMPLE_MAPS[0].id,
-    maps: SAMPLE_MAPS,
+    activeMapId: cleanMaps[0].id,
+    maps: cleanMaps,
   };
 }
 
