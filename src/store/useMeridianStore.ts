@@ -15,6 +15,7 @@ import {
   readMapsFromIdb,
 } from './persistence';
 import { ThemePreset } from './themes';
+import { isTauriDesktop } from '../utils/desktopFile';
 
 export const UNDO_STACK_LIMIT = 50;
 export const INSPECTOR_COALESCE_WINDOW_MS = 800;
@@ -112,45 +113,84 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
     });
   }, [maps]);
 
-  // Live two-way sync with the built-in offline Meridian MCP server workspace file via Vite middleware
+  // Live two-way sync with the built-in offline Meridian MCP server workspace file
+  // Works in Tauri desktop via native IPC AND in Vite dev mode via /api/meridian-workspace
   useEffect(() => {
     const isTestEnv =
       typeof import.meta !== 'undefined' &&
       (import.meta as unknown as { env?: { MODE?: string } }).env?.MODE === 'test';
-    if (isTestEnv || typeof fetch !== 'function') return;
+    if (isTestEnv) return;
+
+    const useTauriBridge = isTauriDesktop();
+    if (!useTauriBridge && typeof fetch !== 'function') return;
 
     let cancelled = false;
     const endpoint = '/api/meridian-workspace';
 
+    const pushPayload = async (ts: string) => {
+      const payload = {
+        version: 1,
+        updatedAt: ts,
+        activeMapId: activeMap.id,
+        maps: mapsRef.current,
+      };
+      if (useTauriBridge) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('write_meridian_mcp_workspace', {
+          payload: JSON.stringify(payload, null, 2),
+        });
+        return;
+      }
+      await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    };
+
     const pullRemoteIfNewer = async () => {
       try {
-        const res = await fetch(endpoint);
-        if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) return;
-        if (cancelled) return;
-        if (!syncBridgeActiveRef.current) {
-          syncBridgeActiveRef.current = true;
-          setIsSyncBridgeActive(true);
-        }
-        const data = (await res.json()) as {
+        let data: {
           exists?: boolean;
           updatedAt?: string;
           activeMapId?: string;
           maps?: ProcessMap[];
         };
+
+        if (useTauriBridge) {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const raw = await invoke<string | null>('read_meridian_mcp_workspace');
+          if (cancelled) return;
+          if (!syncBridgeActiveRef.current) {
+            syncBridgeActiveRef.current = true;
+            setIsSyncBridgeActive(true);
+          }
+          if (!raw) {
+            data = { exists: false };
+          } else {
+            data = { exists: true, ...(JSON.parse(raw) as Record<string, unknown>) };
+          }
+        } else {
+          const res = await fetch(endpoint);
+          if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) return;
+          if (cancelled) return;
+          if (!syncBridgeActiveRef.current) {
+            syncBridgeActiveRef.current = true;
+            setIsSyncBridgeActive(true);
+          }
+          data = (await res.json()) as {
+            exists?: boolean;
+            updatedAt?: string;
+            activeMapId?: string;
+            maps?: ProcessMap[];
+          };
+        }
         if (cancelled) return;
 
         if (!data.exists) {
           const ts = new Date().toISOString();
           lastSyncTimestampRef.current = ts;
-          await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              updatedAt: ts,
-              activeMapId: activeMap.id,
-              maps: mapsRef.current,
-            }),
-          });
+          await pushPayload(ts);
           return;
         }
 
@@ -181,15 +221,7 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
         } else if (lastSyncMs === 0 && localMaxMs >= remoteMs) {
           const ts = new Date().toISOString();
           lastSyncTimestampRef.current = ts;
-          await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              updatedAt: ts,
-              activeMapId: activeMap.id,
-              maps: mapsRef.current,
-            }),
-          });
+          await pushPayload(ts);
         }
       } catch {
         // Sync bridge unavailable in static builds; local IndexedDB continues standalone
@@ -206,7 +238,8 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
   }, []);
 
   useEffect(() => {
-    if (!syncBridgeActiveRef.current || typeof fetch !== 'function') return;
+    const useTauriBridge = isTauriDesktop();
+    if (!syncBridgeActiveRef.current || (!useTauriBridge && typeof fetch !== 'function')) return;
     if (skipNextSyncPushRef.current) {
       skipNextSyncPushRef.current = false;
       return;
@@ -215,14 +248,26 @@ export function useMeridianStore({ onError, onNotice }: UseMeridianStoreOptions 
     const timer = window.setTimeout(() => {
       const ts = new Date().toISOString();
       lastSyncTimestampRef.current = ts;
+      const payload = {
+        version: 1,
+        updatedAt: ts,
+        activeMapId: activeMap.id,
+        maps: mapsRef.current,
+      };
+      if (useTauriBridge) {
+        import('@tauri-apps/api/core')
+          .then(({ invoke }) =>
+            invoke('write_meridian_mcp_workspace', {
+              payload: JSON.stringify(payload, null, 2),
+            })
+          )
+          .catch(() => {});
+        return;
+      }
       fetch('/api/meridian-workspace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          updatedAt: ts,
-          activeMapId: activeMap.id,
-          maps: mapsRef.current,
-        }),
+        body: JSON.stringify(payload),
       }).catch(() => {});
     }, 450);
 

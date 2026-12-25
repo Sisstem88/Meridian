@@ -155,4 +155,63 @@ describe('Offline Meridian MCP Server — JSON-RPC tools & resources', () => {
     )!;
     expect((hookRes.result as { structuredContent: { tickets: unknown[] } }).structuredContent.tickets.length).toBe(2);
   });
+
+  it('builds a complete process flow in one call, sets governance, and manages active maps', () => {
+    const store = createMemoryWorkspaceStore(createDefaultWorkspaceSnapshot());
+
+    const buildRes = handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 20,
+        method: 'tools/call',
+        params: {
+          name: 'meridian_build_flow',
+          arguments: {
+            title: 'Customer Support Triage',
+            code: 'SUP-01',
+            monthlyVolume: 120,
+            stages: [
+              { id: 'start', title: 'Ticket Raised', shape: 'terminal', lane: 'spine', eventRole: 'start' },
+              { id: 'intake', title: 'Customer Submits Form', shape: 'action', lane: 'external', touchMinutes: 5, waitMinutes: 0 },
+              { id: 'gate', title: 'Tier 2 Required?', shape: 'decision', lane: 'spine', gatewayKind: 'xor' },
+              { id: 't2', title: 'Engineering Escalation', shape: 'action', lane: 'internal', taskKind: 'manual', touchMinutes: 30, waitMinutes: 240, hasFriction: true, frictionSeverity: 'critical', frictionNote: 'Manual handoff queue' },
+              { id: 'done', title: 'Ticket Resolved', shape: 'terminal', lane: 'spine', eventRole: 'end' },
+            ],
+            edges: [
+              { from: 'start', to: 'intake' },
+              { from: 'intake', to: 'gate' },
+              { from: 'gate', to: 't2', label: 'Yes', probabilityPct: 35 },
+              { from: 'gate', to: 'done', label: 'No', probabilityPct: 65 },
+              { from: 't2', to: 'done' },
+            ],
+          },
+        },
+      },
+      store
+    )!;
+    expect((buildRes.result as { isError?: boolean }).isError).not.toBe(true);
+    const built = store.load().maps.find((m) => m.code === 'SUP-01')!;
+    expect(built.nodes).toHaveLength(5);
+    expect(built.edges).toHaveLength(5);
+    expect(built.nodes.find((n) => n.id === 'n-t2')?.hasFriction).toBe(true);
+
+    const govRes = handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 21,
+        method: 'tools/call',
+        params: {
+          name: 'meridian_set_governance',
+          arguments: {
+            mapId: 'SUP-01',
+            reviewStatus: 'approved',
+            reviewerName: 'Ops Lead',
+          },
+        },
+      },
+      store
+    )!;
+    expect((govRes.result as { isError?: boolean }).isError).not.toBe(true);
+    expect(store.load().maps.find((m) => m.code === 'SUP-01')?.reviewStatus).toBe('approved');
+  });
 });

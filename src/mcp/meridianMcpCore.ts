@@ -11,6 +11,7 @@ import {
   ProcessEdge,
   ProcessMap,
   ProcessNode,
+  ReviewStatus,
   ShapeKind,
   TaskKind,
 } from '../types/process';
@@ -285,6 +286,79 @@ export const MERIDIAN_MCP_TOOLS: McpToolDefinition[] = [
     },
   },
   {
+    name: 'meridian_build_flow',
+    description:
+      'Create or replace a complete Meridian process map in a single call with all stages (external/spine/internal lanes, BPMN subtypes, timings, friction flags) and edges, automatically laid out on the vertical spine.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mapId: {
+          type: 'string',
+          description: 'Optional existing map ID or code to replace; omit to create a new map.',
+        },
+        title: { type: 'string' },
+        code: { type: 'string' },
+        category: { type: 'string' },
+        description: { type: 'string' },
+        flowDirection: { type: 'string', enum: ['bottom-to-top', 'top-to-bottom'] },
+        monthlyVolume: { type: 'number' },
+        baselineMapId: { type: 'string' },
+        stages: {
+          type: 'array',
+          description: 'Ordered process stages to place on the canvas',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Short stage key referenced by edges (e.g. "s1", "gate1")' },
+              title: { type: 'string' },
+              description: { type: 'string' },
+              shape: {
+                type: 'string',
+                enum: ['terminal', 'action', 'touchpoint', 'decision', 'document', 'subprocess'],
+              },
+              lane: { type: 'string', enum: ['external', 'spine', 'internal'] },
+              eventRole: { type: 'string', enum: ['start', 'intermediate', 'end'] },
+              eventTrigger: { type: 'string', enum: ['none', 'message', 'timer', 'rule'] },
+              taskKind: { type: 'string', enum: ['manual', 'service', 'rule', 'loop'] },
+              gatewayKind: { type: 'string', enum: ['xor', 'and', 'or'] },
+              stepCode: { type: 'string' },
+              owner: { type: 'string' },
+              systems: { type: 'array', items: { type: 'string' } },
+              duration: { type: 'string' },
+              touchMinutes: { type: 'number' },
+              waitMinutes: { type: 'number' },
+              hourlyRateGbp: { type: 'number' },
+              hasFriction: { type: 'boolean' },
+              frictionSeverity: { type: 'string', enum: ['minor', 'moderate', 'critical'] },
+              frictionNote: { type: 'string' },
+              subProcessMapId: { type: 'string' },
+            },
+            required: ['title'],
+          },
+        },
+        edges: {
+          type: 'array',
+          description: 'Connections between stages (if omitted, stages are linked sequentially in order)',
+          items: {
+            type: 'object',
+            properties: {
+              from: { type: 'string', description: 'Source stage id (or 0-based index)' },
+              to: { type: 'string', description: 'Target stage id (or 0-based index)' },
+              label: { type: 'string' },
+              style: {
+                type: 'string',
+                enum: ['solid', 'default', 'dashed', 'message', 'association', 'friction'],
+              },
+              probabilityPct: { type: 'number' },
+            },
+            required: ['from', 'to'],
+          },
+        },
+      },
+      required: ['title', 'stages'],
+    },
+  },
+  {
     name: 'meridian_upsert_stage',
     description:
       'Create or update a workflow stage (shape, lane polarity external/spine/internal, BPMN subtype, telemetry minutes/GBP, friction flag) and tidy layout.',
@@ -294,14 +368,20 @@ export const MERIDIAN_MCP_TOOLS: McpToolDefinition[] = [
         mapId: { type: 'string' },
         nodeId: { type: 'string', description: 'Existing node ID to update, or omit to add a new stage.' },
         title: { type: 'string' },
+        description: { type: 'string' },
         shape: {
           type: 'string',
           enum: ['terminal', 'action', 'touchpoint', 'decision', 'document', 'subprocess'],
         },
+        eventRole: { type: 'string', enum: ['start', 'intermediate', 'end'] },
+        eventTrigger: { type: 'string', enum: ['none', 'message', 'timer', 'rule'] },
+        taskKind: { type: 'string', enum: ['manual', 'service', 'rule', 'loop'] },
+        gatewayKind: { type: 'string', enum: ['xor', 'and', 'or'] },
         subProcessMapId: {
           type: 'string',
           description: 'Linked child ProcessMap ID when shape is subprocess.',
         },
+        subProcessManualOverride: { type: 'boolean' },
         lane: { type: 'string', enum: ['external', 'spine', 'internal'] },
         stepCode: { type: 'string' },
         owner: { type: 'string' },
@@ -427,6 +507,43 @@ export const MERIDIAN_MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'meridian_set_governance',
+    description:
+      'Update governance lifecycle status (draft, in-review, approved), reviewer metadata, or baseline As-Is map link on a workflow map.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mapId: { type: 'string' },
+        reviewStatus: { type: 'string', enum: ['draft', 'in-review', 'approved'] },
+        reviewerName: { type: 'string' },
+        reviewNote: { type: 'string' },
+        baselineMapId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'meridian_set_active_map',
+    description: 'Switch the active workflow map displayed in the Meridian workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mapId: { type: 'string', description: 'Map ID or code to activate' },
+      },
+      required: ['mapId'],
+    },
+  },
+  {
+    name: 'meridian_delete_map',
+    description: 'Delete a workflow map from the workspace (keeps at least one map active).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mapId: { type: 'string', description: 'Map ID or code to delete' },
+      },
+      required: ['mapId'],
+    },
+  },
 ];
 
 export function callMeridianTool(
@@ -540,6 +657,228 @@ export function callMeridianTool(
         });
       }
 
+      case 'meridian_build_flow': {
+        const rawStages = Array.isArray(args.stages)
+          ? (args.stages as Record<string, unknown>[])
+          : [];
+        if (rawStages.length === 0) {
+          throw new Error('stages array must contain at least one stage.');
+        }
+
+        const existingMap =
+          typeof args.mapId === 'string' && args.mapId.trim()
+            ? resolveMap(snapshot, args.mapId)
+            : null;
+        const mapId = existingMap?.id ?? `map-${Date.now().toString(36)}`;
+        const code = String(
+          args.code || existingMap?.code || `MCP-${String(snapshot.maps.length + 1).padStart(2, '0')}`
+        ).trim();
+        const title = String(args.title || existingMap?.title || 'Untitled Meridian Flow').trim();
+        const flowDirection: FlowDirection =
+          args.flowDirection === 'top-to-bottom'
+            ? 'top-to-bottom'
+            : args.flowDirection === 'bottom-to-top'
+              ? 'bottom-to-top'
+              : existingMap?.flowDirection ?? 'bottom-to-top';
+
+        const idAliasMap = new Map<string, string>();
+        const nodes: ProcessNode[] = rawStages.map((st, idx) => {
+          const shape: ShapeKind = (st.shape as ShapeKind) ?? 'action';
+          const lane: NodeLane =
+            (st.lane as NodeLane) ??
+            (shape === 'terminal' || shape === 'decision' || shape === 'touchpoint'
+              ? 'spine'
+              : 'internal');
+          const dims =
+            shape === 'terminal'
+              ? { width: 68, height: 68 }
+              : shape === 'decision'
+                ? { width: 72, height: 72 }
+                : shape === 'document'
+                  ? { width: 224, height: 66 }
+                  : shape === 'touchpoint'
+                    ? { width: 304, height: 74 }
+                    : shape === 'subprocess'
+                      ? { width: 304, height: 84 }
+                      : { width: 296, height: 76 };
+
+          const rawId = typeof st.id === 'string' && st.id.trim() ? st.id.trim() : `stage-${idx + 1}`;
+          const nodeId = rawId.startsWith('n-') ? rawId : `n-${rawId}`;
+          idAliasMap.set(rawId, nodeId);
+          idAliasMap.set(nodeId, nodeId);
+          idAliasMap.set(String(idx), nodeId);
+
+          const isStart = idx === 0 && shape === 'terminal';
+          const isEnd = idx === rawStages.length - 1 && shape === 'terminal';
+
+          return {
+            id: nodeId,
+            shape,
+            ...(shape === 'terminal'
+              ? {
+                  eventRole:
+                    (st.eventRole as EventRole) ??
+                    (isEnd ? 'end' : isStart ? 'start' : 'intermediate'),
+                  eventTrigger: (st.eventTrigger as EventTrigger) ?? 'none',
+                }
+              : {}),
+            ...(shape === 'decision' ? { gatewayKind: (st.gatewayKind as GatewayKind) ?? 'xor' } : {}),
+            ...(shape === 'action' || shape === 'touchpoint'
+              ? { taskKind: (st.taskKind as TaskKind) ?? 'manual' }
+              : {}),
+            ...(shape === 'subprocess' && typeof st.subProcessMapId === 'string'
+              ? { subProcessMapId: st.subProcessMapId }
+              : {}),
+            lane,
+            x: lane === 'external' ? -285 : lane === 'internal' ? 285 : 0,
+            y: 56 + idx * 116,
+            ...dims,
+            stepCode:
+              typeof st.stepCode === 'string'
+                ? st.stepCode
+                : shape === 'terminal'
+                  ? isEnd
+                    ? 'B'
+                    : 'A'
+                  : String(idx + 1).padStart(2, '0'),
+            title: String(st.title || `Stage ${idx + 1}`),
+            description: typeof st.description === 'string' ? st.description : '',
+            owner:
+              typeof st.owner === 'string'
+                ? st.owner
+                : lane === 'external'
+                  ? 'External Party'
+                  : 'Internal Owner',
+            systems: Array.isArray(st.systems) ? st.systems.map(String) : [],
+            duration:
+              typeof st.duration === 'string'
+                ? st.duration
+                : shape === 'terminal'
+                  ? 'Trigger'
+                  : '20 mins',
+            ...(typeof st.touchMinutes === 'number' ? { touchMinutes: st.touchMinutes } : {}),
+            ...(typeof st.waitMinutes === 'number' ? { waitMinutes: st.waitMinutes } : {}),
+            ...(typeof st.hourlyRateGbp === 'number' ? { hourlyRateGbp: st.hourlyRateGbp } : {}),
+            hasFriction: Boolean(st.hasFriction),
+            frictionSeverity: (st.frictionSeverity as FrictionSeverity) ?? 'moderate',
+            frictionNote: typeof st.frictionNote === 'string' ? st.frictionNote : '',
+          };
+        });
+
+        const nodeById = new Map(nodes.map((n) => [n.id, n]));
+        const rawEdges = Array.isArray(args.edges)
+          ? (args.edges as Record<string, unknown>[])
+          : null;
+
+        const edges: ProcessEdge[] = [];
+        if (rawEdges && rawEdges.length > 0) {
+          rawEdges.forEach((ed, idx) => {
+            const src = idAliasMap.get(String(ed.from ?? ''));
+            const tgt = idAliasMap.get(String(ed.to ?? ''));
+            if (!src || !tgt) {
+              throw new Error(`Edge ${idx} references unknown stage (${String(ed.from)} -> ${String(ed.to)}).`);
+            }
+            const srcNode = nodeById.get(src)!;
+            const tgtNode = nodeById.get(tgt)!;
+            const crosses =
+              (srcNode.lane === 'external' && tgtNode.lane === 'internal') ||
+              (srcNode.lane === 'internal' && tgtNode.lane === 'external');
+            const touchesDoc = srcNode.shape === 'document' || tgtNode.shape === 'document';
+            const inferredStyle: EdgeStyle = tgtNode.hasFriction
+              ? 'friction'
+              : touchesDoc
+                ? 'association'
+                : crosses
+                  ? 'message'
+                  : 'solid';
+
+            edges.push({
+              id: `e-${idx + 1}-${Date.now().toString(36)}`,
+              sourceId: src,
+              sourcePort: 'bottom',
+              targetId: tgt,
+              targetPort: 'top',
+              portMode: 'auto',
+              label: typeof ed.label === 'string' ? ed.label : '',
+              style: (ed.style as EdgeStyle) ?? inferredStyle,
+              ...(typeof ed.probabilityPct === 'number'
+                ? { probabilityPct: Math.max(0, Math.min(100, ed.probabilityPct)) }
+                : {}),
+            });
+          });
+        } else {
+          for (let i = 0; i < nodes.length - 1; i++) {
+            const src = nodes[i];
+            const tgt = nodes[i + 1];
+            const crosses =
+              (src.lane === 'external' && tgt.lane === 'internal') ||
+              (src.lane === 'internal' && tgt.lane === 'external');
+            const touchesDoc = src.shape === 'document' || tgt.shape === 'document';
+            edges.push({
+              id: `e-${i + 1}-${Date.now().toString(36)}`,
+              sourceId: src.id,
+              sourcePort: 'bottom',
+              targetId: tgt.id,
+              targetPort: 'top',
+              portMode: 'auto',
+              label: '',
+              style: tgt.hasFriction
+                ? 'friction'
+                : touchesDoc
+                  ? 'association'
+                  : crosses
+                    ? 'message'
+                    : 'solid',
+            });
+          }
+        }
+
+        const builtMap: ProcessMap = {
+          ...(existingMap ?? {}),
+          id: mapId,
+          code,
+          title,
+          category: String(args.category || existingMap?.category || 'Operations'),
+          description: String(args.description ?? existingMap?.description ?? ''),
+          flowDirection,
+          monthlyVolume:
+            typeof args.monthlyVolume === 'number' && args.monthlyVolume > 0
+              ? args.monthlyVolume
+              : existingMap?.monthlyVolume ?? 24,
+          ...(typeof args.baselineMapId === 'string'
+            ? { baselineMapId: args.baselineMapId }
+            : {}),
+          nodes: tidyNodesToSpine(nodes, edges),
+          edges,
+          updatedAt: new Date().toISOString(),
+        };
+
+        const nextMaps = existingMap
+          ? snapshot.maps.map((m) => (m.id === builtMap.id ? builtMap : m))
+          : [builtMap, ...snapshot.maps];
+
+        store.save({
+          version: 1,
+          updatedAt: new Date().toISOString(),
+          activeMapId: builtMap.id,
+          maps: nextMaps,
+        });
+
+        const analytics = analyseProcessMap(builtMap, nextMaps);
+        return ok(
+          `Built process map "${builtMap.title}" (${builtMap.code}, ${builtMap.id}) with ${builtMap.nodes.length} stages and ${builtMap.edges.length} edges. Lead time: ${Math.round(analytics.totalLeadMinutes)}m, efficiency: ${analytics.efficiencyPct}%.`,
+          {
+            map: builtMap,
+            summary: {
+              leadMinutes: Math.round(analytics.totalLeadMinutes),
+              efficiencyPct: analytics.efficiencyPct,
+              boundaryCrossings: analytics.boundaryCrossings,
+              annualFrictionCostGbp: Math.round(analytics.annualFrictionCostGbp),
+            },
+          }
+        );
+      }
+
       case 'meridian_upsert_stage': {
         const targetMap = resolveMap(snapshot, args.mapId);
         const existingId = typeof args.nodeId === 'string' ? args.nodeId : null;
@@ -573,13 +912,15 @@ export function callMeridianTool(
           shape,
           ...(shape === 'terminal'
             ? {
-                eventRole: existing?.eventRole ?? 'intermediate',
-                eventTrigger: existing?.eventTrigger ?? 'none',
+                eventRole: (args.eventRole as EventRole) ?? existing?.eventRole ?? 'intermediate',
+                eventTrigger: (args.eventTrigger as EventTrigger) ?? existing?.eventTrigger ?? 'none',
               }
             : {}),
-          ...(shape === 'decision' ? { gatewayKind: existing?.gatewayKind ?? 'xor' } : {}),
+          ...(shape === 'decision'
+            ? { gatewayKind: (args.gatewayKind as GatewayKind) ?? existing?.gatewayKind ?? 'xor' }
+            : {}),
           ...(shape === 'action' || shape === 'touchpoint'
-            ? { taskKind: existing?.taskKind ?? 'manual' }
+            ? { taskKind: (args.taskKind as TaskKind) ?? existing?.taskKind ?? 'manual' }
             : {}),
           ...(shape === 'subprocess'
             ? {
@@ -587,6 +928,11 @@ export function callMeridianTool(
                   typeof args.subProcessMapId === 'string'
                     ? args.subProcessMapId
                     : existing?.subProcessMapId,
+                ...(typeof args.subProcessManualOverride === 'boolean'
+                  ? { subProcessManualOverride: args.subProcessManualOverride }
+                  : existing?.subProcessManualOverride !== undefined
+                    ? { subProcessManualOverride: existing.subProcessManualOverride }
+                    : {}),
               }
             : {}),
           lane,
@@ -600,7 +946,8 @@ export function callMeridianTool(
               ? args.stepCode
               : existing?.stepCode ?? String(targetMap.nodes.length + 1).padStart(2, '0'),
           title: typeof args.title === 'string' ? args.title : existing?.title ?? 'New Stage',
-          description: existing?.description ?? '',
+          description:
+            typeof args.description === 'string' ? args.description : existing?.description ?? '',
           owner: typeof args.owner === 'string' ? args.owner : existing?.owner ?? 'Owner',
           systems: Array.isArray(args.systems)
             ? args.systems.map(String)
@@ -835,6 +1182,60 @@ export function callMeridianTool(
                   ? tickets.map((t) => t.webhookEvent)
                   : tickets;
         return ok(JSON.stringify(output, null, 2), { tickets: output });
+      }
+
+      case 'meridian_set_governance': {
+        const targetMap = resolveMap(snapshot, args.mapId);
+        const reviewStatus = (args.reviewStatus as ReviewStatus | undefined) ?? targetMap.reviewStatus;
+        const nextMap: ProcessMap = {
+          ...targetMap,
+          ...(reviewStatus ? { reviewStatus } : {}),
+          ...(typeof args.reviewerName === 'string' ? { reviewerName: args.reviewerName } : {}),
+          ...(typeof args.reviewNote === 'string' ? { reviewNote: args.reviewNote } : {}),
+          ...(typeof args.baselineMapId === 'string'
+            ? { baselineMapId: args.baselineMapId || undefined }
+            : {}),
+          ...(reviewStatus === 'approved' ? { approvedAt: new Date().toISOString() } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        store.save({
+          ...snapshot,
+          updatedAt: new Date().toISOString(),
+          maps: snapshot.maps.map((m) => (m.id === nextMap.id ? nextMap : m)),
+        });
+        return ok(`Updated governance on ${nextMap.code} (status: ${nextMap.reviewStatus ?? 'draft'}).`, {
+          map: nextMap,
+        });
+      }
+
+      case 'meridian_set_active_map': {
+        const targetMap = resolveMap(snapshot, args.mapId);
+        store.save({
+          ...snapshot,
+          updatedAt: new Date().toISOString(),
+          activeMapId: targetMap.id,
+        });
+        return ok(`Activated workflow map ${targetMap.code} (${targetMap.id}).`, {
+          activeMapId: targetMap.id,
+        });
+      }
+
+      case 'meridian_delete_map': {
+        const targetMap = resolveMap(snapshot, args.mapId);
+        const remaining = snapshot.maps.filter((m) => m.id !== targetMap.id);
+        const nextMaps = remaining.length > 0 ? remaining : createDefaultWorkspaceSnapshot().maps;
+        const nextActiveId =
+          snapshot.activeMapId === targetMap.id ? nextMaps[0].id : snapshot.activeMapId;
+        store.save({
+          version: 1,
+          updatedAt: new Date().toISOString(),
+          activeMapId: nextActiveId,
+          maps: nextMaps,
+        });
+        return ok(`Deleted workflow map ${targetMap.code} (${targetMap.id}). Active map: ${nextActiveId}.`, {
+          deletedMapId: targetMap.id,
+          activeMapId: nextActiveId,
+        });
       }
 
       default:

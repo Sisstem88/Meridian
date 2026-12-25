@@ -49,6 +49,65 @@ fn read_workflow_file(path_str: &str) -> Result<LoadedWorkflowFile, String> {
     Ok(LoadedWorkflowFile { name, bytes })
 }
 
+fn resolve_mcp_workspace_path() -> Result<std::path::PathBuf, String> {
+    if let Ok(explicit) = std::env::var("MERIDIAN_WORKSPACE_FILE") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Ok(std::path::PathBuf::from(trimmed));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return Ok(std::path::PathBuf::from(appdata)
+            .join("sisstem88")
+            .join("meridian")
+            .join("workspace.json"));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        if !xdg.is_empty() {
+            return Ok(std::path::PathBuf::from(xdg)
+                .join("sisstem88")
+                .join("meridian")
+                .join("workspace.json"));
+        }
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "Unable to determine user home directory for Meridian MCP sync".to_string())?;
+    Ok(home
+        .join(".local")
+        .join("share")
+        .join("sisstem88")
+        .join("meridian")
+        .join("workspace.json"))
+}
+
+#[tauri::command]
+fn read_meridian_mcp_workspace() -> Result<Option<String>, String> {
+    let path = resolve_mcp_workspace_path()?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|e| format!("Failed to read Meridian MCP workspace: {e}"))
+}
+
+#[tauri::command]
+fn write_meridian_mcp_workspace(payload: String) -> Result<(), String> {
+    let path = resolve_mcp_workspace_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create Meridian MCP workspace dir: {e}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, payload.as_bytes())
+        .map_err(|e| format!("Failed to write Meridian MCP workspace temp file: {e}"))?;
+    std::fs::rename(&tmp, &path)
+        .map_err(|e| format!("Failed to replace Meridian MCP workspace file: {e}"))
+}
+
 #[tauri::command]
 fn take_launch_file(state: tauri::State<'_, PendingLaunchFile>) -> Option<LoadedWorkflowFile> {
     let pending_path = state.0.lock().ok().and_then(|mut guard| guard.take())?;
@@ -114,7 +173,11 @@ pub fn run(initial_file: Option<String>) {
                 let _ = window.set_focus();
             }
         }))
-        .invoke_handler(tauri::generate_handler![take_launch_file])
+        .invoke_handler(tauri::generate_handler![
+            take_launch_file,
+            read_meridian_mcp_workspace,
+            write_meridian_mcp_workspace
+        ])
         .run(tauri::generate_context!());
 
     if let Err(err) = result {
